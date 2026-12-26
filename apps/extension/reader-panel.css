@@ -93,6 +93,10 @@ h1 { margin: 0; font: 650 17px/1.3 system-ui, sans-serif; letter-spacing: -.5px;
 #model-status { font-size: 11px; line-height: 1.7; color: var(--ink); margin: 10px 0 7px; overflow-wrap: anywhere; }
 .model-help { font-size: 10px; line-height: 1.7; color: var(--muted); margin: 0 0 7px; }
 #model-settings { max-width: 100%; text-align: left; }
+.glossary-gap { flex: 1 1 auto; }
+.glossary-terms { min-height: 84px; font-size: 13px; line-height: 1.7; margin-bottom: 8px; }
+#glossary-story { overflow-wrap: anywhere; }
+#glossary-status { font-size: 11px; line-height: 1.7; margin: 8px 0; overflow-wrap: anywhere; }
 .reader-content { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; scrollbar-color: var(--line) transparent; overscroll-behavior: contain; }
 .empty-state { min-height: 100%; padding: 30px 20px 38px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
 .empty-art { width: 148px; margin-bottom: 14px; }

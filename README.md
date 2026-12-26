@@ -21,6 +21,7 @@ A Chrome extension with a local companion that translates manga into a Thai read
 | Translate on demand | Process up to three eligible, visible images per click. Tall strips use bounded overlapping crops to retain detail. |
 | Read across site layouts | Approve image/CDN access one origin at a time, or capture the visible page and confirm a selected area for canvas, background images and embedded readers. |
 | Keep translations and corrections | Save dialogue and your edits in the Chrome profile. Matching results are reused after image, settings and context checks. |
+| Keep names consistent | Write the Thai form of names and terms once per story; later chapters use it. See [glossary](docs/READER_GLOSSARY.md). |
 | Choose the next model | Load your account's model choices directly in Reader. Changing selection preserves displayed dialogue and edits; each result keeps its original model label. |
 | Recover from failures | Persistent per-image errors and explicit retries, with guidance for pairing, reconnecting, model support and usage limits. |
 | Run without Docker | The Windows/macOS companion starts the local gateway, exports the extension and generates a pairing code. |
@@ -113,12 +114,12 @@ For canvas, `blob:` images, CSS backgrounds or embedded readers, click **เล�
 
 From the Reader menu, **เริ่มใหม่** clears the current panel/context while retaining saved results. **ลบคำแปลที่บันทึกไว้** deletes all saved Reader dialogue/corrections in this Chrome profile while preserving pairing and preferences. Failed images offer **ลองใหม่** for an explicit retry.
 
-Saved results expire after seven days and are bounded to **4 MiB / 200 entries**. Reuse checks current image content, model/account settings and context, so the gateway and image access are still required. Reset or navigation stops queued submissions and discards stale replies; already submitted inference may still consume usage. For same-URL chapter changes, use **เริ่มใหม่** manually. See [cache behavior](docs/READER_CACHE.md) and [model selection](docs/READER_MODELS.md).
+Saved results expire after seven days and are bounded to **4 MiB / 200 entries**. Reuse checks current image content, model/account settings and context, so the gateway and image access are still required. Changing tabs keeps the dialogue of the five latest tabs while the panel stays open. Reset or navigation stops queued submissions and discards stale replies; already submitted inference may still consume usage. For same-URL chapter changes, use **เริ่มใหม่** manually. See [cache behavior](docs/READER_CACHE.md) and [model selection](docs/READER_MODELS.md).
 
 ## Privacy, permissions and limits
 
 - **Local gateway:** single user, one backend worker, listening through `127.0.0.1:8000`. Keep it on your machine; do not expose or port-forward the service.
-- **Provider data:** in ChatGPT mode, requested images and bounded preceding dialogue context are sent to the provider. Mock mode makes no provider calls. Vision requests can consume account usage, especially for tall strips.
+- **Provider data:** in ChatGPT mode, requested images, bounded preceding dialogue context and the story's glossary terms are sent to the provider. Mock mode makes no provider calls. Vision requests can consume account usage, especially for tall strips.
 - **Account storage:** OAuth credentials stay in local files, outside browser code and Reader cache. Storage is plaintext, without OS keychain encryption; POSIX permissions restrict access to the owner. Desktop data is separate from Docker's volume. See [desktop data locations and updates](docs/DESKTOP_DISTRIBUTION.md#data-and-updates).
 - **Local authorization:** translation routes require pairing credentials; Settings uses separate management authority, session/CSRF checks and caller checks. Pairing does not protect against every process with access to your OS account. See the [security notes](docs/SECURITY_V031.md) for the threat model and outstanding work.
 - **Chrome access:** the manifest includes localhost and the existing configured CDN; other page/image origins need explicit optional access per origin. Capture uses the existing temporary `activeTab` permission and requires local crop confirmation. Image fetching remains subject to redirect, MIME and size restrictions. It does not bypass paywalls or anti-bot protections, and compatibility with every site is not guaranteed.

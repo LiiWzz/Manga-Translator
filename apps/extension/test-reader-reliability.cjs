@@ -52,12 +52,13 @@ function harness({savedAppearance, modelAccess = false} = {}) {
   const elements = Object.fromEntries(["status", "items", "scan", "grant", "reset", "settings", "clear-cache",
     "empty-state", "reading-count", "source-label", "reader-menu", "show-source", "theme", "font-smaller", "font-larger",
     "model-picker", "model-summary", "model-current", "model-count", "model-select", "model-reload", "model-status", "model-settings",
-    "capture", "capture-preview", "capture-surface", "capture-image", "capture-selection", "capture-size", "capture-confirm", "capture-cancel", "capture-all"].map(id => [id, new Element()]));
+    "capture", "capture-preview", "capture-surface", "capture-image", "capture-selection", "capture-size", "capture-confirm", "capture-cancel", "capture-all",
+    "glossary", "glossary-summary", "glossary-story", "glossary-terms", "glossary-save", "glossary-status"].map(id => [id, new Element()]));
   elements["capture-image"].naturalWidth = 1600;
   elements["capture-image"].naturalHeight = 1000;
   const root = new Element("html");
   const state = {
-    savedAppearance,
+    savedAppearance, stored: {},
     credentials: modelAccess ? {mangaCapability: "generated-reader", mangaSettingsCapability: "generated-manager"} : {},
     model: "vision-a", modelVersion: "a".repeat(64), modelCalls: [], windowEvents: {},
     catalog: [{slug: "vision-a", display_name: "Vision A"}, {slug: "vision-b", display_name: "Vision B"}],
@@ -83,8 +84,11 @@ function harness({savedAppearance, modelAccess = false} = {}) {
     scripting: {executeScript: () => state.inject()},
     storage: {onChanged: event(), local: {
       setAccessLevel: async () => {},
-      get: async () => ({mangaReaderAppearance: state.savedAppearance, ...state.credentials}),
-      set: async ({mangaReaderAppearance}) => { state.savedAppearance = mangaReaderAppearance; }
+      get: async () => ({mangaReaderAppearance: state.savedAppearance, ...state.credentials, ...structuredClone(state.stored)}),
+      set: async ({mangaReaderAppearance, ...rest}) => {
+        if (mangaReaderAppearance) state.savedAppearance = mangaReaderAppearance;
+        Object.assign(state.stored, structuredClone(rest));
+      }
     }},
     runtime: {
       sendMessage: message => {
@@ -110,9 +114,9 @@ function harness({savedAppearance, modelAccess = false} = {}) {
     }
     throw new Error("Unexpected model request");
   };
-  vm.runInNewContext(["connection-errors.js", "reader-models.js", "reader-capture.js", "reader-panel.js"]
+  vm.runInNewContext(["connection-errors.js", "reader-models.js", "reader-capture.js", "reader-glossary.js", "reader-panel.js"]
     .map(file => fs.readFileSync("apps/extension/" + file, "utf8")).join("\n"), {
-    chrome, URL, crypto, AbortSignal, fetch, window: {addEventListener(name, handler) { (state.windowEvents[name] ||= event()).addListener(handler); }},
+    chrome, URL, crypto, AbortSignal, structuredClone, fetch, window: {addEventListener(name, handler) { (state.windowEvents[name] ||= event()).addListener(handler); }},
     document: {documentElement: root, getElementById: id => elements[id], createElement: tag => {
       const element = new Element(tag);
       if (tag === "canvas") {
@@ -433,12 +437,13 @@ function workerHarness({storage = {}} = {}) {
     },
     fetch: async (url, options) => {
       state.fetched.push(url);
+      if (options?.body) state.form = options.body;
       if (url.startsWith("https:")) assert.equal(options.cache, "no-store");
       if (url.startsWith("https:")) return {
         ok: true, headers: new Headers({"content-type": "image/png"}),
         blob: async () => { await state.beforeBlob(); return new Blob([state.imageBytes], {type: "image/png"}); }
       };
-      if (url.endsWith("/profile")) return state.profileResponse || {ok: true, json: async () => ({fingerprint: state.profile})};
+      if (url.endsWith("/profile")) return state.profileResponse || {ok: true, json: async () => ({fingerprint: state.profile, glossary: true})};
       if (state.inference) return state.inference();
       return {ok: true, json: async () => ({regions: [{source_text: "HELLO", translated_text: "สวัสดี"}], profile: state.profile})};
     }
@@ -1440,4 +1445,87 @@ test("worker keeps a paid result when the reader changes tabs during inference",
   assert.equal((await h.send()).ok, false, "nothing is shown for a tab that is not active");
   h.active = true;
   assert.equal((await h.send()).data.cache_hit, true);
+});
+
+const {ReaderGlossary} = require("./reader-glossary.js");
+test("chapters of one story share a glossary and different stories do not", () => {
+  const story = url => ReaderGlossary.story("https://" + url);
+  const same = [
+    ["a.example/manga/one-piece/chapter-1000", "a.example/manga/one-piece/chapter-1001/2?x=1", "a.example/manga/one-piece"],
+    ["a.example/one-piece-chapter-1000.html", "a.example/one-piece-chapter-9/"],
+    ["a.example/read/one-piece/1000", "a.example/read/one-piece/1001.5"],
+    ["a.example/en/fantasy/tower/season-3-ep-5/viewer?title_no=9", "a.example/en/fantasy/tower/ep-6/viewer"],
+    ["a.example/title/77/chapter/1", "a.example/title/77/chapter/2"],
+    ["a.example/chapter/1", "a.example/chapter/0f8fad5b-d9cb-469f-a165-70867728950e/3"]
+  ];
+  const keys = same.map(urls => { assert.equal(new Set(urls.map(story)).size, 1, urls[0]); return story(urls[0]); });
+  assert.equal(new Set(keys).size, keys.length);
+  assert.notEqual(story("a.example/title/77/chapter/1"), story("a.example/title/78/chapter/1"));
+  assert.equal(story("a.example/manga/touch-2/chapter-1"), "a.example/manga/touch-2");
+});
+
+test("glossary input is bounded, keeps the last duplicate and names the bad line", () => {
+  assert.deepEqual(ReaderGlossary.parse("Zed = เซด\n\n kaito=ก \nKaito = ไคโตะ"), [["Kaito", "ไคโตะ"], ["Zed", "เซด"]]);
+  for (const bad of ["Kaito", "= ก", "Kaito =", "a".repeat(61) + " = ก"]) assert.throws(() => ReaderGlossary.parse("A = ก\n" + bad), /บรรทัดนี้/);
+  assert.throws(() => ReaderGlossary.parse(Array.from({length: 51}, (_, i) => "t" + i + " = ก").join("\n")), /50/);
+  assert.equal(ReaderGlossary.clean(Array.from({length: 60}, (_, i) => ["t" + i, "ก"])).length, 50);
+  assert.equal(ReaderGlossary.clean("text").length, 0);
+  assert.equal(ReaderGlossary.clean([["a", "ข\n"], [1, "ข"], null, ["a"]]).length, 0);
+});
+
+async function openGlossary(h) { h.elements.glossary.open = true; await h.elements.glossary.emit("toggle"); }
+test("saved terms follow the story to its next chapter and are not sent for another story", async () => {
+  const h = harness();
+  h.state.tab.url = "https://reader.example/one-piece/chapter-1";
+  await openGlossary(h);
+  assert.match(h.elements["glossary-story"].textContent, /reader\.example\/one-piece$/);
+  h.elements["glossary-terms"].value = "Luffy = ลูฟี่";
+  await h.elements["glossary-save"].click();
+  assert.match(h.elements["glossary-status"].textContent, /บันทึก 1 คำ/);
+  h.state.tab.url = "https://reader.example/one-piece/chapter-2";
+  await h.scan();
+  assert.deepEqual(structuredClone(h.state.calls[0].glossary), [["Luffy", "ลูฟี่"]]);
+  h.state.tab.url = "https://reader.example/naruto/chapter-1";
+  await h.scan();
+  assert.equal("glossary" in h.state.calls[1], false);
+  await openGlossary(h);
+  assert.equal(h.elements["glossary-terms"].value, "");
+});
+
+test("unsaved terms stay with the story they were written for", async () => {
+  const h = harness();
+  h.state.tab.url = "https://reader.example/one-piece/chapter-1";
+  await openGlossary(h);
+  h.elements["glossary-terms"].value = "Luffy";
+  await h.elements["glossary-save"].click();
+  assert.match(h.elements["glossary-status"].textContent, /บรรทัดนี้ใช้ไม่ได้/);
+  assert.equal(h.state.stored.mangaReaderGlossaryV1, undefined);
+  h.elements["glossary-terms"].value = "Luffy = ลูฟี่";
+  h.state.tab.url = "https://reader.example/naruto/chapter-1";
+  await openGlossary(h);
+  assert.match(h.elements["glossary-story"].textContent, /one-piece$/);
+  await h.elements["glossary-save"].click();
+  assert.deepEqual(Object.keys(h.state.stored.mangaReaderGlossaryV1), ["reader.example/one-piece"]);
+});
+
+test("worker reuses a result only with the same glossary and keeps results saved without one", async () => {
+  const h = workerHarness();
+  const inferences = () => h.fetched.filter(url => url.endsWith("/translate")).length;
+  await h.send();
+  const terms = [["Kaito", "ไคโตะ"], ["Aki", "อากิ"]];
+  assert.equal((await h.send({...h.message, glossary: terms})).data.cache_hit, false);
+  assert.equal(h.form.get("glossary"), '[["Aki","อากิ"],["Kaito","ไคโตะ"]]');
+  assert.equal((await h.send({...h.message, glossary: [...terms].reverse()})).data.cache_hit, true);
+  assert.equal((await h.send({...h.message, glossary: [["Kaito", "ไคโต"]]})).data.cache_hit, false);
+  assert.equal((await h.send()).data.cache_hit, true);
+  assert.equal(inferences(), 3);
+});
+
+test("worker does not spend quota when an older gateway would ignore the glossary", async () => {
+  const h = workerHarness();
+  h.profileResponse = {ok: true, json: async () => ({fingerprint: h.profile})};
+  const result = await h.send({...h.message, glossary: [["Kaito", "ไคโตะ"]]});
+  assert.match(result.error, /อัปเดต/);
+  assert.equal(h.fetched.some(url => url.endsWith("/translate")), false);
+  assert.equal((await h.send()).ok, true, "reading without a glossary still works");
 });

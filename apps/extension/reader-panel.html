@@ -51,6 +51,16 @@
         <button id="model-settings" type="button" hidden>เปิด Settings และการจับคู่</button>
       </div>
     </details>
+    <details id="glossary" class="model-picker">
+      <summary id="glossary-summary" class="model-summary"><span class="model-caption">ชื่อและคำเฉพาะของเรื่องนี้</span><span class="glossary-gap"></span><span class="model-chevron" aria-hidden="true">⌄</span></summary>
+      <div class="model-picker-content">
+        <label id="glossary-story" for="glossary-terms">เปิดหน้ามังงะก่อนเพื่อใส่คำศัพท์</label>
+        <textarea id="glossary-terms" class="glossary-terms" rows="4" spellcheck="false" placeholder="Kaito = ไคโตะ" aria-describedby="glossary-help" disabled></textarea>
+        <button id="glossary-save" class="save-button" type="button" disabled>บันทึกคำศัพท์</button>
+        <p id="glossary-status" role="status" aria-live="polite"></p>
+        <p id="glossary-help" class="model-help">บรรทัดละคำ ภาษาอังกฤษ = คำไทยที่ต้องการ ไม่เกิน 50 คำ เก็บไว้ในเครื่อง และส่งไปกับภาพเมื่อกดแปล</p>
+      </div>
+    </details>
   </header>
   <main class="reader-content" aria-label="คำแปลมังงะ">
     <section id="capture-preview" class="capture-preview" aria-labelledby="capture-heading" hidden>
@@ -86,6 +96,7 @@
   <script src="connection-errors.js"></script>
   <script src="reader-models.js"></script>
   <script src="reader-capture.js"></script>
+  <script src="reader-glossary.js"></script>
   <script src="reader-panel.js"></script>
 </body>
 </html>

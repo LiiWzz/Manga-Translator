@@ -15,7 +15,7 @@ def picture():
 def test_reader_translation_is_non_destructive(monkeypatch):
     from app import reader_vision
     captured = []
-    async def fake(image, context=""):
+    async def fake(image, context="", glossary=None):
         captured.append(context)
         return [{"source_text": "ELDER, DOESN'T THE YOUNG LEADER SEEM EVEN MORE IMPRESSIVE NOW?",
                  "translated_text": "ท่านผู้อาวุโส ท่านผู้นำหนุ่มดูน่าประทับใจยิ่งกว่าเดิมไหม?",

@@ -33,12 +33,13 @@ Raw image bytes, URLs, context and credentials are not persisted in cache record
 
 The fingerprint includes the selected model, account identity, Vision instructions,
 image/crop limits and explicit pipeline/glossary revisions. Token refresh alone
-does not invalidate dialogue. The glossary revision is currently `none`; no
-glossary editor or glossary application is implemented in this milestone.
+does not invalidate dialogue. [Per-story terms](READER_GLOSSARY.md) are part of
+the key of each result, not of this fingerprint; results saved without terms
+keep the key they always had.
 Maintainers must bump `READER_PIPELINE_VERSION` when changing other prompt-building,
 preprocessing or validation behavior in a way that could make a stored result
-wrong (accepting more balloons does not, and keeps saved corrections), and incorporate the applied glossary identity
-when implementing that future milestone.
+wrong. Accepting more balloons does not make one wrong, so it keeps the version
+and with it the saved corrections.
 
 Every scan revalidates visible successful/empty images; it may download images
 and query the gateway again, but only a cache miss submits inference. Failed
@@ -52,8 +53,11 @@ Context is rebuilt from successful earlier images in the current page session,
 including their saved corrections. A changed earlier correction invalidates
 downstream results when that context changes. If the panel is reopened farther
 down the page without the earlier images in its session, the context differs and
-the worker conservatively translates again. This milestone does not restore
-reading position or reconstruct an entire chapter. Reuse also requires that the
+the worker conservatively translates again. Switching to another tab and back
+does not change it: the panel keeps the five latest tabs' dialogue in memory
+until reload, navigation, closing, clear-data or closing the panel. A result
+whose inference finishes after the reader has changed tabs is saved but not
+shown; retrying on return reuses it. An entire chapter is not reconstructed. Reuse also requires that the
 image can still be fetched; it is not an offline reading mode.
 
 ## Storage lifecycle

@@ -332,6 +332,7 @@ async function translateRecord(run, record) {
     reply = await chrome.runtime.sendMessage({
       type: "MANGA_READER_TRANSLATE", url: record.url, tabId: source.id,
       pageUrl: source.url, context: previousContext(record), profile: run.profile || "",
+      ...(run.glossary.length ? {glossary: run.glossary} : {}),
       ...(record.dataUrl ? {dataUrl: record.dataUrl} : {})
     });
   } catch (error) {
@@ -401,6 +402,9 @@ async function scan(retryRecord = null, capture = null) {
       return;
     }
     clearPendingPermission();
+    // One glossary for the whole run, even if the reader edits it meanwhile.
+    run.glossary = await ReaderGlossary.terms(tab.url);
+    if (!current(run)) return;
     let queue;
     if (capture) {
       // Retain at most three failed crops for explicit retries, in memory only.
@@ -582,9 +586,11 @@ for (const id of ["settings", "reset", "clear-cache"]) {
 menu.addEventListener("keydown", event => {
   if (event.key === "Escape") { menu.open = false; menu.querySelector("summary")?.focus(); }
 });
-menu.addEventListener("toggle", () => { if (menu.open) modelPicker?.close(); });
+menu.addEventListener("toggle", () => { if (menu.open) { modelPicker?.close(); glossary.details.open = false; } });
 updateReaderUi();
-modelPicker = new ReaderModelPicker({onOpen: () => { menu.open = false; }, onBusyChange: () => {
+const glossary = new ReaderGlossary({pageUrl: async () => (await activeMangaTab()).url,
+  onOpen: () => { menu.open = false; modelPicker.close(); }});
+modelPicker = new ReaderModelPicker({onOpen: () => { menu.open = false; glossary.details.open = false; }, onBusyChange: () => {
   setScanDisabled(Boolean(activeRun) || clearing);
   updateRetryButtons();
 }});

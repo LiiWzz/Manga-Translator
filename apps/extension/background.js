@@ -2,6 +2,7 @@ const API = "http://127.0.0.1:8000/api/v1/translate-rendered";
 importScripts("reader-image-source.js");
 importScripts("reader-cache.js");
 importScripts("connection-errors.js");
+importScripts("reader-glossary.js");
 const readerCache = new ReaderCache(chrome.storage.local);
 // Content scripts use messages only; neither cached dialogue nor pairing data
 // needs to be exposed through storage APIs in the page's content-script context.
@@ -87,20 +88,27 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     const blob = reader && message.dataUrl !== undefined ? ReaderImageSource.fromDataUrl(message.dataUrl)
       : await ReaderImageSource.fetch(message.url, tab.url);
     let cacheKey, fingerprint;
+    const glossary = reader ? ReaderGlossary.clean(message.glossary) : [];
     if (reader) {
       await readerSource(message, sender);
       const response = await fetch("http://127.0.0.1:8000/api/v1/reader/profile", {
         headers: {Authorization: "Bearer " + mangaCapability}, cache: "no-store"
       });
       if (!response.ok) throw await connectionFailure(response);
-      fingerprint = (await response.json()).fingerprint;
+      const profile = await response.json();
+      fingerprint = profile.fingerprint;
       if (!/^[a-f0-9]{64}$/.test(fingerprint)) throw new Error("Update the local API before using Reader cache");
+      if (glossary.length && profile.glossary !== true) {
+        // An older gateway would ignore the terms, and the wrong result would then be saved.
+        throw new Error("ตัวแปลในเครื่องยังไม่รองรับคำศัพท์ประจำเรื่อง กรุณาอัปเดตแล้วเปิดใหม่ หรือลบคำศัพท์ของเรื่องนี้ก่อน");
+      }
       if (message.profile && message.profile !== fingerprint) {
         throw Object.assign(new Error("โมเดลหรือการตั้งค่าเปลี่ยนแล้ว กดลองใหม่เพื่อใช้การตั้งค่าปัจจุบัน"), {settingsChanged: true});
       }
       cacheKey = await digest(JSON.stringify([
         "reader-cache-1", message.pageUrl, await digest(await blob.arrayBuffer()),
-        fingerprint, String(message.context || "").slice(0, 1500)
+        fingerprint, String(message.context || "").slice(0, 1500),
+        ...(glossary.length ? [glossary] : []) // Results saved without a glossary keep their key.
       ]));
       let saved;
       if (epoch) {
@@ -115,6 +123,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     form.append("file", blob, "panel.webp");
     if (reader) form.append("context", String(message.context || "").slice(0,1500));
     if (reader) form.append("profile", fingerprint);
+    if (glossary.length) form.append("glossary", JSON.stringify(glossary));
     // Fetching the image can outlive navigation. Do not submit old chapter context.
     if (reader) await readerSource(message, sender);
     const translate = async () => {

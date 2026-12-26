@@ -47,7 +47,8 @@ def test_profile_contains_only_an_opaque_fingerprint(client):
     response = client.get("/api/v1/reader/profile")
     assert response.status_code == 200
     assert response.headers["cache-control"] == "no-store"
-    assert set(response.json()) == {"fingerprint"}
+    assert set(response.json()) == {"fingerprint", "glossary"}
+    assert response.json()["glossary"] is True
     assert len(response.json()["fingerprint"]) == 64
     assert all(value not in response.text for value in ("test-only", "test-account", "test-issuer", "test@example", "vision-test"))
 
@@ -117,6 +118,33 @@ def test_response_reports_how_many_balloons_were_left_out(client, monkeypatch):
     body = client.post("/api/v1/reader/translate", files=image()).json()
     assert [row["source_text"] for row in body["regions"]] == ["HELLO"]
     assert body["skipped"] == 1
+
+
+def test_glossary_reaches_the_prompt_as_data_and_leaves_the_profile_unchanged(client, monkeypatch):
+    seen = {}
+    async def infer(content, instructions=None):
+        seen.update(prompt=content[0]["text"], instructions=instructions)
+        return '{"dialogues":[]}'
+    monkeypatch.setenv("TRANSLATOR_PROVIDER", "chatgpt_oauth")
+    monkeypatch.setattr(reader_vision.auth, "infer", infer)
+    before = reader_vision.cache_profile()
+    terms = '[["Kaito","ไคโตะ"]]'
+    assert client.post("/api/v1/reader/translate", files=image(), data={"glossary": terms}).status_code == 200
+    assert '[["Kaito", "ไคโตะ"]]' in seen["prompt"]
+    assert "Kaito" not in seen["instructions"]
+    assert reader_vision.cache_profile() == before
+    client.post("/api/v1/reader/translate", files=image())
+    assert "Glossary" not in seen["prompt"]
+
+
+@pytest.mark.parametrize("raw", ["not json", "{}", '["Kaito"]', '[["Kaito"]]', '[["Kaito",1]]', '[["Kaito"," "]]',
+                                 '[["' + "a" * 61 + '","ก"]]', '[["a\\nb","ก"]]',
+                                 "[" + ",".join(['["a","ก"]'] * 51) + "]", " " * 20001])
+def test_invalid_glossary_is_rejected_before_inference(client, monkeypatch, raw):
+    async def fail(*args, **kwargs):
+        pytest.fail("An invalid glossary must not spend model quota")
+    monkeypatch.setattr(reader_vision, "translate_image", fail)
+    assert client.post("/api/v1/reader/translate", files=image(), data={"glossary": raw}).status_code == 422
 
 
 def test_profile_checks_do_not_spend_translation_admission_budget(profile_store, monkeypatch):

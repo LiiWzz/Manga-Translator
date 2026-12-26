@@ -386,6 +386,7 @@ async function scan(retryRecord = null, capture = null) {
       run.generation = generation;
       activeRun = run;
       setScanDisabled(true);
+      if (items.querySelector("textarea")) { show("บันทึกหรือยกเลิกคำแก้ไขก่อนแปลภาพถัดไป"); return; }
       // An old retry must never be applied to another tab or chapter.
       if (retryRecord) return;
     }

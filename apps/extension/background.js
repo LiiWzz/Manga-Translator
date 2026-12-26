@@ -118,6 +118,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     // Fetching the image can outlive navigation. Do not submit old chapter context.
     if (reader) await readerSource(message, sender);
     const translate = async () => {
+      // An identical request may have been saved since the lookup above.
+      const late = reader && epoch && await readerCache.get(cacheKey, epoch).catch(() => null);
+      if (late) return {...late, profile: fingerprint, cache_key: cacheKey, cache_epoch: epoch, cache_hit: true};
       let response;
       try {
         response = await fetch(reader ? "http://127.0.0.1:8000/api/v1/reader/translate" : API + (mangaDebug ? "?debug=true" : ""), {method: "POST", body: form, headers: {Authorization: "Bearer " + mangaCapability}});

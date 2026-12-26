@@ -1768,6 +1768,40 @@ test("pausing while images are being looked up sends nothing", async () => {
   assert.equal(h.elements.items.children.length, 0);
 });
 
+test("pausing during a recheck keeps dialogue that was already read", async () => {
+  const h = harness(), pending = deferred();
+  await h.scan();
+  h.state.tab = {id: 9, windowId: 2, url: "https://mail.example/"}; // Another window; the session is set aside.
+  await h.scan();
+  h.state.tab = {id: 1, windowId: 1, url: CHAPTER};
+  let lookups = 0;
+  h.state.discover = () => ++lookups === 1 ? h.state.images : pending.promise;
+  const sent = h.state.calls.length, run = h.elements.continuous.click();
+  await settle();
+  await h.elements.continuous.click();
+  pending.resolve(h.state.images);
+  await run;
+  assert.equal(h.state.calls.length, sent);
+  assert.match(h.text(), /สวัสดี/);
+});
+
+test("continuous reading stops when the tab cannot be read or was paused during the permission check", async () => {
+  const h = harness();
+  await h.elements.continuous.click();
+  h.state.tab.url = "chrome://settings";
+  await tick(h);
+  assert.equal(h.state.timers.size, 0);
+  const paused = harness(), permission = deferred();
+  paused.state.permission = () => permission.promise;
+  const run = paused.elements.continuous.click();
+  await settle();
+  await paused.elements.continuous.click();
+  permission.resolve(false);
+  await run;
+  assert.equal(paused.elements.scan.disabled, false);
+  assert.doesNotMatch(paused.elements.status.textContent, /ต้องอนุญาต/, "a paused session asks for nothing");
+});
+
 test("clearing saved data here or in another panel ends continuous reading", async () => {
   for (const clear of [h => h.elements["clear-cache"].click(),
     h => h.chrome.storage.onChanged.emit({mangaReaderCacheV1: {oldValue: {epoch: "a"}, newValue: {epoch: "b"}}}, "local")]) {

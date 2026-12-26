@@ -329,6 +329,7 @@ function showSummary() {
 async function translateRecord(run, record) {
   if (!await verifySource(run) || !current(run)) return;
   if (run.session && run.session !== continuous) { // Paused before this image was sent.
+    if (record.state !== "queued") return; // Already read earlier; keep its dialogue.
     imagesByUrl.delete(record.url);
     record.card.remove();
     updateReaderUi();

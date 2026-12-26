@@ -328,6 +328,8 @@ function showSummary() {
 
 async function translateRecord(run, record) {
   if (!await verifySource(run) || !current(run)) return;
+  // Count what is sent, not what is shown: a page that navigates meanwhile still spent quota.
+  if (run.session) run.session.count++;
   submissions.push(Date.now());
   if (submissions.length > CONTINUOUS_PER_MINUTE) submissions.shift();
   record.state = "loading";
@@ -380,12 +382,12 @@ async function discover(tab) {
   await chrome.scripting.executeScript({target: {tabId: tab.id}, files: ["reader-content.js"]});
   return chrome.tabs.sendMessage(tab.id, {type: "MANGA_READER_DISCOVER", pageUrl: tab.url});
 }
-async function scan(retryRecord = null, capture = null, onlyUrl = null) {
+async function scan(retryRecord = null, capture = null, automatic = null) {
   if (activeRun || clearing || modelPicker?.saving || capturePicker?.open) return;
   if (capture && (capture.generation !== generation || !sameSource(source, capture.tab))) return;
   if (items.querySelector("textarea")) { show("บันทึกหรือยกเลิกคำแก้ไขก่อนแปลภาพถัดไป"); return; }
   // Capture the generation before the first await, including tab/permission setup.
-  const run = {generation};
+  const run = {generation, session: automatic?.session};
   activeRun = run;
   setScanDisabled(true);
   updateRetryButtons();
@@ -440,7 +442,7 @@ async function scan(retryRecord = null, capture = null, onlyUrl = null) {
       }
       queue = [];
       // New images first, or a screen with four would never get past the first three.
-      const picked = onlyUrl ? images.filter(image => image.url === onlyUrl)
+      const picked = automatic ? images.filter(image => image.url === automatic.url)
         : [...images.filter(image => !imagesByUrl.has(image.url)), ...images.filter(image => imagesByUrl.has(image.url))].slice(0, 3);
       for (const image of images.filter(image => picked.includes(image))) {
         const existing = imagesByUrl.get(image.url);
@@ -522,11 +524,12 @@ async function continueReading(session) {
     if (session !== continuous || activeRun || !Array.isArray(images)) return;
     const next = images.find(image => !sameSource(source, tab) || !imagesByUrl.has(image.url));
     if (!next) return;
-    await scan(null, null, next.url);
-    const record = imagesByUrl.get(next.url);
-    if (session !== continuous || !record) return;
-    session.count++;
-    session.failures = record.state === "error" ? session.failures + 1 : 0;
+    const before = session.count;
+    await scan(null, null, {session, url: next.url});
+    if (session !== continuous || session.count === before) return;
+    // A page that changed before its result could be shown counts as a failure.
+    const state = imagesByUrl.get(next.url)?.state;
+    session.failures = state === "success" || state === "empty" ? 0 : session.failures + 1;
     continuousButton.textContent = "หยุดอ่านต่อเนื่อง (" + session.count + "/" + CONTINUOUS_IMAGES + ")";
     if (session.failures >= 3) stopContinuous("หยุดอ่านต่อเนื่องเพราะแปลไม่สำเร็จ 3 ภาพติดกัน");
     else if (session.count >= CONTINUOUS_IMAGES) stopContinuous("อ่านต่อเนื่องครบ " + CONTINUOUS_IMAGES + " ภาพแล้ว กดอีกครั้งเพื่ออ่านต่อ");

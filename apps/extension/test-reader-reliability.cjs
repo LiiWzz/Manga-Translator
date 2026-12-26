@@ -1672,3 +1672,20 @@ test("a fourth visible image is reached by a second scan", async () => {
   await h.scan();
   assert.ok(h.state.calls.some(call => call.url === picture(4).url));
 });
+
+test("a page that keeps changing its address cannot get around the image limit", async () => {
+  const h = harness();
+  let page = 0;
+  h.state.tab.url = "https://reader.example/one-piece/0";
+  const navigate = async () => { h.state.tab.url = "https://reader.example/one-piece/" + ++page; return reply(); };
+  h.state.translate = navigate;
+  await h.elements.continuous.click();
+  for (let n = 0; n < 60; n++) { h.state.now += 10000; await tick(h); }
+  assert.equal(h.state.calls.length, 3, "results that cannot be shown stop it early");
+  let calls = 0;
+  h.state.translate = () => ++calls % 3 ? navigate() : Promise.resolve(reply());
+  await h.elements.continuous.click();
+  for (let n = 0; n < 60; n++) { h.state.now += 10000; h.state.images = [picture(n)]; await tick(h); }
+  assert.equal(calls, 20);
+  assert.equal(h.state.timers.size, 0);
+});

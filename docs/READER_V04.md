@@ -28,7 +28,8 @@ are visible and new, and submits the first one through the same path as a click.
 - One image at a time, and only what is visible at that moment: scrolling fast
   skips images instead of queueing them. Images already in the panel are not sent.
 - It leaves two of the gateway's twelve requests per minute for explicit clicks.
-- It stops after 20 images, after three failures in a row, on an account, quota
+- It stops after 20 submitted images, after three in a row that failed or whose page
+  changed before the result arrived, on an account, quota
   or settings error, when site permission is missing, and on reset or clear-data.
 - It continues on the next page of the same story in the same tab, judged by
   [the glossary's story rule](READER_GLOSSARY.md#which-pages-belong-to-a-story), with a

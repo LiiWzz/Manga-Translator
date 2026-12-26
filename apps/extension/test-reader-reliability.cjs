@@ -1454,9 +1454,14 @@ test("chapters of one story share a glossary and different stories do not", () =
     ["a.example/manga/one-piece/chapter-1000", "a.example/manga/one-piece/chapter-1001/2?x=1", "a.example/manga/one-piece"],
     ["a.example/one-piece-chapter-1000.html", "a.example/one-piece-chapter-9/"],
     ["a.example/read/one-piece/1000", "a.example/read/one-piece/1001.5"],
-    ["a.example/en/fantasy/tower/season-3-ep-5/viewer?title_no=9", "a.example/en/fantasy/tower/ep-6/viewer"],
+    ["a.example/en/fantasy/tower/season-3-ep-5/viewer?title_no=9&episode_no=5", "a.example/en/fantasy/tower/ep-6/viewer?title_no=9&episode_no=6"],
+    ["a.example/reader.php?manga=naruto&ch=3", "a.example/reader.php?ch=4&manga=naruto"],
+    ["a.example/reader.php?manga=bleach&ch=3"],
+    ["a.example/title/84-one-piece/1000981-ch_1", "a.example/title/84-one-piece/1000982-ch_2"],
+    ["a.example/viewer/1000486"], ["a.example/viewer/1000487"], ["a.example/reader.php?ch=1"],
     ["a.example/title/77/chapter/1", "a.example/title/77/chapter/2"],
-    ["a.example/chapter/1", "a.example/chapter/0f8fad5b-d9cb-469f-a165-70867728950e/3"]
+    ["a.example/chapter/0f8fad5b-d9cb-469f-a165-70867728950e", "a.example/chapter/0f8fad5b-d9cb-469f-a165-70867728950e/3"],
+    ["a.example/chapter/7c9e6679-7425-40de-944b-e07fc1f90ae7/3"]
   ];
   const keys = same.map(urls => { assert.equal(new Set(urls.map(story)).size, 1, urls[0]); return story(urls[0]); });
   assert.equal(new Set(keys).size, keys.length);
@@ -1506,6 +1511,32 @@ test("unsaved terms stay with the story they were written for", async () => {
   assert.match(h.elements["glossary-story"].textContent, /one-piece$/);
   await h.elements["glossary-save"].click();
   assert.deepEqual(Object.keys(h.state.stored.mangaReaderGlossaryV1), ["reader.example/one-piece"]);
+});
+
+test("an open editor follows the page unless it holds unsaved terms", async () => {
+  const h = harness(), go = async url => { h.state.tab.url = url; await h.chrome.tabs.onUpdated.emit(1, {url}); await settle(); };
+  h.state.tab.url = "https://reader.example/one-piece/chapter-1";
+  await openGlossary(h);
+  h.elements["glossary-terms"].value = "Luffy = ลูฟี่";
+  await go("https://reader.example/naruto/chapter-1");
+  assert.match(h.elements["glossary-story"].textContent, /one-piece$/);
+  await h.elements["glossary-save"].click();
+  await go("https://reader.example/naruto/chapter-2");
+  assert.match(h.elements["glossary-story"].textContent, /naruto$/);
+  assert.equal(h.elements["glossary-terms"].value, "");
+  await go("chrome://settings");
+  assert.equal(h.elements["glossary-save"].disabled, true);
+});
+
+test("the number of stories is bounded and existing ones can still change", async () => {
+  const h = harness();
+  h.state.stored.mangaReaderGlossaryV1 = Object.fromEntries(Array.from({length: 100}, (_, i) => ["s" + i, [["a", "ก"]]]));
+  h.state.tab.url = "https://reader.example/one-piece/chapter-1";
+  await openGlossary(h);
+  h.elements["glossary-terms"].value = "Luffy = ลูฟี่";
+  await h.elements["glossary-save"].click();
+  assert.match(h.elements["glossary-status"].textContent, /100 เรื่อง/);
+  assert.equal(Object.keys(h.state.stored.mangaReaderGlossaryV1).length, 100);
 });
 
 test("worker reuses a result only with the same glossary and keeps results saved without one", async () => {

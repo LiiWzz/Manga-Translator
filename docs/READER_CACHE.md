@@ -57,7 +57,9 @@ the worker conservatively translates again. Switching to another tab and back
 does not change it: the panel keeps the five latest tabs' dialogue in memory
 until reload, navigation, closing, clear-data or closing the panel. A result
 whose inference finishes after the reader has changed tabs is saved but not
-shown; retrying on return reuses it. An entire chapter is not reconstructed. Reuse also requires that the
+shown; retrying on return reuses it, or waits for it if it is still running. A
+screen crop is the exception: its bytes are dropped, so retrying takes a new
+screenshot. An entire chapter is not reconstructed. Reuse also requires that the
 image can still be fetched; it is not an offline reading mode.
 
 ## Storage lifecycle

@@ -21,7 +21,7 @@ A Chrome extension with a local companion that translates manga into a Thai read
 | Translate on demand | Process up to three eligible, visible images per click. Tall strips use bounded overlapping crops to retain detail. |
 | Read across site layouts | Approve image/CDN access one origin at a time, or capture the visible page and confirm a selected area for canvas, background images and embedded readers. |
 | Keep translations and corrections | Save dialogue and your edits in the Chrome profile. Matching results are reused after image, settings and context checks. |
-| Keep names consistent | Write the Thai form of names and terms once per story; later chapters use it. See [glossary](docs/READER_GLOSSARY.md). |
+| Keep names consistent | Write the Thai form of names and terms once per story; later chapters use it on sites whose addresses name the story. See [glossary](docs/READER_GLOSSARY.md). |
 | Choose the next model | Load your account's model choices directly in Reader. Changing selection preserves displayed dialogue and edits; each result keeps its original model label. |
 | Recover from failures | Persistent per-image errors and explicit retries, with guidance for pairing, reconnecting, model support and usage limits. |
 | Run without Docker | The Windows/macOS companion starts the local gateway, exports the extension and generates a pairing code. |

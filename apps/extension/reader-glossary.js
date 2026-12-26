@@ -15,11 +15,18 @@ class ReaderGlossary {
     for (const [index, segment] of segments.entries()) {
       if (new RegExp("^" + word + "(?:[-_.]?\\d.*)?$", "i").test(segment)) break;
       const chapter = segment.match(new RegExp("^(.+?)[-_.]" + word + "[-_.]?\\d.*$", "i"));
-      if (chapter) { kept.push(chapter[1]); break; }
+      if (chapter) { if (!/^\d+$/.test(chapter[1])) kept.push(chapter[1]); break; }
       if (index && index === segments.length - 1 && /^(\d+([-._]\d+)*|[0-9a-f-]{32,36})$/i.test(segment)) break;
       kept.push(segment);
     }
-    return [url.host, ...kept].join("/").toLowerCase().slice(0, 300);
+    const named = [...url.searchParams].filter(([name, value]) => value &&
+      /^(manga|title|series|comic|story|webtoon)(_?(id|no|slug))?$/i.test(name)).map(row => row.join("="));
+    // An address that names no story: one glossary per page is safer than mixing stories.
+    const unnamed = !named.length && segments.length && (!kept.length || (kept.length === 1 &&
+      /^(viewer|view|read|reader|chapters?|episodes?|index)(\.\w+)?$/i.test(kept[0])));
+    if (unnamed && segments.length > 2 && /^\d{1,3}$/.test(segments.at(-1))) segments.pop(); // Page number.
+    const parts = unnamed ? [segments.join("/") + url.search] : [...kept, ...named];
+    return [url.host, ...parts].join("/").toLowerCase().slice(0, 300);
   }
   // Sorted, so the order in which terms were typed never changes a saved result's identity.
   static clean(value) {
@@ -71,9 +78,13 @@ class ReaderGlossary {
     this.status = byId("glossary-status");
     this.story = null;
     this.saved = "";
+    const pageChanged = () => { if (this.details.open) return this.load(); };
+    chrome.tabs.onActivated.addListener(pageChanged);
+    chrome.tabs.onUpdated.addListener((_tabId, change) => { if (change.url) return pageChanged(); });
     this.details.addEventListener("toggle", () => {
       if (!this.details.open) return;
       onOpen();
+      if (!this.dirty()) this.story = null; // Read again: another window may have saved.
       return this.load();
     });
     this.details.addEventListener("keydown", event => {
@@ -81,20 +92,25 @@ class ReaderGlossary {
     });
     this.button.addEventListener("click", () => this.save());
   }
-  // The editor stays bound to the story named in its label, also when the tab changes under it.
+  dirty() { return this.input.value !== this.saved; }
+  // Follows the visible page, but unsaved text stays with the story named in the label.
   async load() {
-    if (this.input.value !== this.saved) return; // Keep unsaved text and its story.
-    this.story = null;
-    this.input.disabled = this.button.disabled = true;
     try {
-      const url = await this.pageUrl();
+      const url = await this.pageUrl(), story = ReaderGlossary.story(url);
+      if (this.dirty() || story === this.story) return;
       const terms = await ReaderGlossary.terms(url);
-      this.story = ReaderGlossary.story(url);
+      if (this.dirty()) return;
+      this.story = story;
       this.label.textContent = "ใช้กับทุกตอนใน " + this.story;
       this.input.value = this.saved = terms.map(row => row.join(" = ")).join("\n");
       this.status.textContent = "";
       this.input.disabled = this.button.disabled = false;
-    } catch (error) { this.status.textContent = error.message; }
+    } catch (error) {
+      if (this.dirty()) return;
+      this.story = null;
+      this.input.disabled = this.button.disabled = true;
+      this.status.textContent = error.message;
+    }
   }
   async save() {
     if (!this.story) return;

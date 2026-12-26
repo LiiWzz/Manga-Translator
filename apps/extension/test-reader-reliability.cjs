@@ -1527,6 +1527,9 @@ test("chapters of one story share a glossary and different stories do not", () =
     ["a.example/reader.php?manga=naruto&ch=3", "a.example/reader.php?ch=4&manga=naruto"],
     ["a.example/reader.php?manga=bleach&ch=3"],
     ["a.example/title/84-one-piece/1000981-ch_1", "a.example/title/84-one-piece/1000982-ch_2"],
+    ["a.example/comic/1000981-chapter-1"], ["a.example/comic/2000333-chapter-9"],
+    ["a.example/read/chapter/12"], ["a.example/read/chapter/13"], ["a.example/en/chapter/123"], ["a.example/en/chapter/999"],
+    ["a.example/manga/12345"], ["a.example/manga/67890"], ["a.example/title/78", "a.example/title/78/chapter/2"],
     ["a.example/viewer/1000486"], ["a.example/viewer/1000487"], ["a.example/reader.php?ch=1"],
     ["a.example/title/77/chapter/1", "a.example/title/77/chapter/2"],
     ["a.example/chapter/0f8fad5b-d9cb-469f-a165-70867728950e", "a.example/chapter/0f8fad5b-d9cb-469f-a165-70867728950e/3"],
@@ -1590,9 +1593,13 @@ test("an open editor follows the page unless it holds unsaved terms", async () =
   await go("https://reader.example/naruto/chapter-1");
   assert.match(h.elements["glossary-story"].textContent, /one-piece$/);
   await h.elements["glossary-save"].click();
-  await go("https://reader.example/naruto/chapter-2");
+  assert.match(h.elements["glossary-status"].textContent, /one-piece แล้ว/, "says where the held terms went");
   assert.match(h.elements["glossary-story"].textContent, /naruto$/);
   assert.equal(h.elements["glossary-terms"].value, "");
+  assert.deepEqual(Object.keys(h.state.stored.mangaReaderGlossaryV1), ["reader.example/one-piece"]);
+  h.state.tab.url = "https://reader.example/bleach/chapter-1"; // Changed in another window: no event here.
+  await h.state.windowEvents.focus.emit();
+  assert.match(h.elements["glossary-story"].textContent, /bleach$/);
   await go("chrome://settings");
   assert.equal(h.elements["glossary-save"].disabled, true);
 });

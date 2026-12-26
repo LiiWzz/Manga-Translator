@@ -38,9 +38,9 @@ async function readerSource(message, sender) {
   const [candidate, active] = await Promise.all([
     chrome.tabs.get(message.tabId), chrome.tabs.query({active:true,currentWindow:true})
   ]);
-  if (!active.some(t => t.id === candidate.id)) throw new Error("Source tab is not active");
+  if (!active.some(t => t.id === candidate.id)) throw new Error("แท็บมังงะไม่ได้เปิดอยู่ กลับไปที่แท็บนั้นแล้วลองใหม่");
   if (candidate.url !== message.pageUrl || candidate.status === "loading") {
-    throw new Error("Source page changed; scan the current page again");
+    throw new Error("หน้าเว็บเปลี่ยนแล้วหรือยังโหลดไม่เสร็จ กดแปลภาพที่เห็นอีกครั้ง");
   }
   return candidate;
 }
@@ -61,7 +61,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   (async () => {
     await storageReady;
     const {mangaCapability, mangaDebug} = await chrome.storage.local.get(["mangaCapability", "mangaDebug"]);
-    if (!mangaCapability) throw new Error("Pair extension in Options first");
+    if (!mangaCapability) throw connectionError("pairing_required");
     const reader = message.type !== "MANGA_RENDER_TRANSLATE";
     if (reader && !readerPage(sender)) throw new Error("Invalid Reader page");
     if (message.type === "MANGA_READER_CAPTURE") {
@@ -91,13 +91,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     const glossary = reader ? ReaderGlossary.clean(message.glossary) : [];
     if (reader) {
       await readerSource(message, sender);
-      const response = await fetch("http://127.0.0.1:8000/api/v1/reader/profile", {
+      const response = await gatewayFetch("http://127.0.0.1:8000/api/v1/reader/profile", {
         headers: {Authorization: "Bearer " + mangaCapability}, cache: "no-store"
       });
       if (!response.ok) throw await connectionFailure(response);
       const profile = await response.json();
       fingerprint = profile.fingerprint;
-      if (!/^[a-f0-9]{64}$/.test(fingerprint)) throw new Error("Update the local API before using Reader cache");
+      if (!/^[a-f0-9]{64}$/.test(fingerprint)) throw new Error("ตัวแปลในเครื่องเป็นรุ่นเก่า กรุณาอัปเดตแล้วเปิดใหม่");
       if (glossary.length && profile.glossary !== true) {
         // An older gateway would ignore the terms, and the wrong result would then be saved.
         throw new Error("ตัวแปลในเครื่องยังไม่รองรับคำศัพท์ประจำเรื่อง กรุณาอัปเดตแล้วเปิดใหม่ หรือลบคำศัพท์ของเรื่องนี้ก่อน");
@@ -116,7 +116,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         catch { cacheWarning = "อ่านข้อมูลที่บันทึกไว้ไม่ได้ จะลองแปลภาพใหม่"; }
       }
       await readerSource(message, sender);
-      if (epoch && await readerCache.begin() !== epoch) throw new Error("Saved Reader data was cleared; scan again");
+      if (epoch && await readerCache.begin() !== epoch) throw new Error("ข้อมูลที่บันทึกไว้ถูกลบแล้ว กดแปลภาพที่เห็นอีกครั้ง");
       if (saved) return {...saved, profile: fingerprint, cache_key: cacheKey, cache_epoch: epoch, cache_hit: true};
     }
     const form = new FormData();
@@ -127,18 +127,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     // Fetching the image can outlive navigation. Do not submit old chapter context.
     if (reader) await readerSource(message, sender);
     const translate = async () => {
-      let response;
-      try {
-        response = await fetch(reader ? "http://127.0.0.1:8000/api/v1/reader/translate" : API + (mangaDebug ? "?debug=true" : ""), {method: "POST", body: form, headers: {Authorization: "Bearer " + mangaCapability}});
-      } catch {
-        throw new Error("OCR API is offline at http://127.0.0.1:8000");
-      }
+      const response = await gatewayFetch(reader ? "http://127.0.0.1:8000/api/v1/reader/translate" : API + (mangaDebug ? "?debug=true" : ""), {method: "POST", body: form, headers: {Authorization: "Bearer " + mangaCapability}});
       if (!response.ok) {
         throw await connectionFailure(response);
       }
       const data = await response.json();
       if (!reader) return data;
-      if (data.profile !== fingerprint) throw Object.assign(new Error("Reader settings changed; scan again"), {settingsChanged: true});
+      if (data.profile !== fingerprint) throw Object.assign(new Error("โมเดลหรือการตั้งค่าเปลี่ยนแล้ว กดลองใหม่เพื่อใช้การตั้งค่าปัจจุบัน"), {settingsChanged: true});
       let saved = false, stored;
       if (epoch) {
         try {
@@ -158,7 +153,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     const result = await once(epoch + cacheKey, translate);
     await readerSource(message, sender);
     return result;
-  })().then(data => sendResponse({ok: true, data}), error => sendResponse({ok: false, error: String(error),
+  })().then(data => sendResponse({ok: true, data}), error => sendResponse({ok: false, error: error.message || String(error),
     settingsChanged: Boolean(error.settingsChanged), stopQueue: Boolean(error.stopQueue),
     errorCode: error.code, action: error.action, permissionOrigin: error.permissionOrigin}));
   return true;

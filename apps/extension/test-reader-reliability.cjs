@@ -444,6 +444,7 @@ function workerHarness({storage = {}} = {}) {
     },
     fetch: async (url, options) => {
       state.fetched.push(url);
+      if (state.offline && url.startsWith("http://127.0.0.1")) throw new TypeError("Failed to fetch");
       if (options?.body) state.form = options.body;
       if (url.startsWith("https:")) assert.equal(options.cache, "no-store");
       if (url.startsWith("https:")) return {
@@ -1752,4 +1753,15 @@ test("a page that keeps changing its address cannot get around the image limit",
   for (let n = 0; n < 60; n++) { h.state.now += 10000; h.state.images = [picture(n)]; await tick(h); }
   assert.equal(calls, 20);
   assert.equal(h.state.timers.size, 0);
+});
+
+test("a gateway that is not running is named in Thai and stops the queue", async () => {
+  const h = workerHarness();
+  h.offline = true;
+  const result = await h.send();
+  assert.match(result.error, /^ติดต่อตัวแปลในเครื่องไม่ได้/);
+  assert.equal(result.stopQueue, true);
+  h.offline = false;
+  h.active = false;
+  assert.match((await h.send()).error, /^แท็บมังงะไม่ได้เปิดอยู่/, "no English prefix from the error class");
 });

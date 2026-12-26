@@ -23,10 +23,10 @@ const ReaderImageSource = {
     } catch {
       throw new Error("ดึงภาพไม่ได้หรือหมดเวลา เว็บไซต์อาจจำกัดการเข้าถึงภาพ");
     }
-    if (!response.ok) throw new Error("Image HTTP " + response.status + ": เว็บไซต์ไม่อนุญาตหรือภาพไม่พร้อมใช้งาน");
+    if (!response.ok) throw new Error("เว็บไซต์ไม่อนุญาตหรือภาพไม่พร้อมใช้งาน (HTTP " + response.status + ")");
     const mime = response.headers.get("content-type")?.split(";")[0].trim().toLowerCase() || "";
     if (!this.types.includes(mime)) throw new Error("ชนิดภาพนี้ยังอ่านโดยตรงไม่ได้ ลองใช้เลือกพื้นที่แปล");
-    if (Number(response.headers.get("content-length") || 0) > this.maxBytes) throw new Error("Image exceeds 8 MB limit");
+    if (Number(response.headers.get("content-length") || 0) > this.maxBytes) throw new Error("ภาพใหญ่เกิน 8 MB ลองใช้เลือกพื้นที่แปล");
     // Stop oversized streams before buffering the entire response.
     if (response.body?.getReader) {
       const reader = response.body.getReader(), chunks = [];
@@ -36,14 +36,14 @@ const ReaderImageSource = {
           const {done, value} = await reader.read();
           if (done) break;
           size += value.byteLength;
-          if (size > this.maxBytes) throw new Error("Image exceeds 8 MB limit");
+          if (size > this.maxBytes) throw new Error("ภาพใหญ่เกิน 8 MB ลองใช้เลือกพื้นที่แปล");
           chunks.push(value);
         }
       } finally { await reader.cancel().catch(() => {}); }
       return new Blob(chunks, {type: mime});
     }
     const blob = await response.blob();
-    if (blob.size > this.maxBytes) throw new Error("Image exceeds 8 MB limit");
+    if (blob.size > this.maxBytes) throw new Error("ภาพใหญ่เกิน 8 MB ลองใช้เลือกพื้นที่แปล");
     return blob;
   },
 
@@ -54,7 +54,7 @@ const ReaderImageSource = {
     const match = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/]+={0,2})$/.exec(value);
     if (!match || match[2].length % 4) throw new Error("ข้อมูลภาพที่เลือกไม่ถูกต้อง");
     const bytes = Uint8Array.from(atob(match[2]), ch => ch.charCodeAt(0));
-    if (bytes.length > this.maxBytes) throw new Error("Image exceeds 8 MB limit");
+    if (bytes.length > this.maxBytes) throw new Error("ภาพใหญ่เกิน 8 MB ลองใช้เลือกพื้นที่แปล");
     return new Blob([bytes], {type: match[1]});
   }
 };

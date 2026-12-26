@@ -64,6 +64,46 @@ def test_punctuation_exception_keeps_quality_guards(source, translated):
         ]}))
 
 
+GOOD = {"source_text": "RUN, NOW!", "translated_text": "หนีไป เดี๋ยวนี้!"}
+
+
+@pytest.mark.parametrize("bad", [
+    {"source_text": "KIRA!", "translated_text": "KIRA!"},
+    {"source_text": "HI □", "translated_text": "ไง"},
+    {"source_text": "HELLO"},
+    "not an object",
+])
+def test_one_bad_balloon_does_not_discard_the_whole_image(bad):
+    rows = reader_vision.validate_dialogues(json.dumps({"dialogues": [GOOD, bad, GOOD]}))
+    assert [row["source_text"] for row in rows] == ["RUN, NOW!"] * 2
+    assert rows.skipped == 1
+
+
+@pytest.mark.parametrize("source,translated", [
+    ("I...", "ฉัน..."), ("♪", "♪"), ("3... 2... 1...", "3... 2... 1..."), ("--", "--"),
+])
+def test_short_and_wordless_balloons_are_readable(source, translated):
+    rows = reader_vision.validate_dialogues(json.dumps({"dialogues": [
+        {"source_text": source, "translated_text": translated}]}))
+    assert rows[0]["translated_text"] == translated and rows.skipped == 0
+
+
+@pytest.mark.parametrize("source,translated", [("ドキ", "ドキ"), ("ドキ", "ตึกตัก"), ("☐", "☐"), ("3", "4")])
+def test_other_scripts_and_missing_glyphs_are_not_wordless(source, translated):
+    with pytest.raises(AuthError):
+        reader_vision.validate_dialogues(json.dumps({"dialogues": [
+            {"source_text": source, "translated_text": translated}]}))
+
+
+def test_more_balloons_than_the_limit_keeps_the_first_ones():
+    rows = reader_vision.validate_dialogues(json.dumps({"dialogues": [GOOD] * 43}))
+    assert len(rows) == reader_vision.MAX_DIALOGUES and rows.skipped == 3
+
+
+def test_code_fence_around_the_json_is_accepted():
+    assert len(reader_vision.validate_dialogues("```json\n" + json.dumps({"dialogues": [GOOD]}) + "\n```")) == 1
+
+
 def test_tall_strip_preserves_readable_width_and_overlapping_coverage(monkeypatch):
     monkeypatch.setenv("TRANSLATOR_PROVIDER", "chatgpt_oauth")
     captured = {}

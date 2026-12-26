@@ -177,6 +177,21 @@ test("empty images are remembered and have a visible status", async () => {
   assert.equal(h.elements.items.children.length, 1);
 });
 
+test("the reader is told how many balloons were left out, also after a cached reuse", async () => {
+  const h = harness();
+  h.state.translate = async () => { const r = reply(); r.data.skipped = 2; return r; };
+  await h.scan();
+  assert.match(h.text(), /สวัสดี/);
+  assert.match(h.text(), /ข้าม 2 บอลลูน/);
+  const w = workerHarness();
+  w.inference = async () => ({ok: true, json: async () => ({skipped: 2, profile: w.profile,
+    regions: [{source_text: "HELLO", translated_text: "สวัสดี"}]})});
+  assert.equal((await w.send()).data.skipped, 2);
+  const again = await w.send();
+  assert.equal(again.data.cache_hit, true);
+  assert.equal(again.data.skipped, 2);
+});
+
 test("malformed successful responses become retryable image errors", async () => {
   const h = harness();
   h.state.translate = async () => ({ok: true, data: {}});

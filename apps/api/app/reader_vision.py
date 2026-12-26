@@ -113,41 +113,57 @@ def _normal(text: str) -> str:
     return re.sub(r"\s+", " ", value).strip()
 
 
-def validate_dialogues(raw: str) -> list[dict]:
-    """Fail closed for malformed, hallucinated-shaped or untranslated output."""
+class Dialogues(list):
+    """Accepted rows, plus how many balloons were left out so the reader can be told."""
+    skipped = 0
+
+
+def _row(item) -> dict:
+    """One verified balloon; raises if it is malformed, unreadable or untranslated."""
+    if (not isinstance(item, dict) or
+            set(item) != {"source_text", "translated_text"} or
+            not isinstance(item["source_text"], str) or
+            not isinstance(item["translated_text"], str)):
+        raise AuthError("Vision response contains malformed dialogue")
+    source = _normal(item["source_text"])
+    translated, issue = clean_translation(item["translated_text"])
+    translated = _normal(translated)
+    # Silence, symbols and countdowns need no Thai letters, but must match exactly.
+    wordless = not any(c.isalpha() for c in source) and source == translated and issue == "not_thai"
+    if (not source or not translated or
+            len(source) > MAX_SOURCE_LENGTH or
+            len(translated) > MAX_TRANSLATION_LENGTH or
+            (issue is not None and not wordless) or
+            re.search(r"[\uFFFD\u25A1\u25AF\u2610\uFFFC]", source)):
+        raise AuthError("Vision response contains incomplete or untranslated dialogue")
+    if not wordless and not re.search(r"[A-Za-z]", source):
+        raise AuthError("Vision source has no legible English dialogue")
+    return {"source_text": source, "translated_text": translated,
+            "bbox": None, "confidence": None}
+
+
+def validate_dialogues(raw: str) -> Dialogues:
+    """Keep verified balloons and count the rest. Fail closed if none can be verified."""
     try:
-        obj = json.loads(raw)
+        # Some models wrap the requested JSON in a Markdown code fence.
+        obj = json.loads(re.sub(r"^\s*```(?:json)?\s*|\s*```\s*$", "", raw))
     except (ValueError, TypeError) as exc:
         raise AuthError("Vision response was not valid JSON; try another vision model") from exc
     if not isinstance(obj, dict) or set(obj) != {"dialogues"}:
         raise AuthError("Vision response has an invalid dialogue structure")
     entries = obj["dialogues"]
-    if not isinstance(entries, list) or len(entries) > MAX_DIALOGUES:
-        raise AuthError("Vision response has too many or invalid dialogue entries")
-    dialogues = []
-    for item in entries:
-        if (not isinstance(item, dict) or
-                set(item) != {"source_text", "translated_text"} or
-                not isinstance(item["source_text"], str) or
-                not isinstance(item["translated_text"], str)):
-            raise AuthError("Vision response contains malformed dialogue")
-        source = _normal(item["source_text"])
-        translated, issue = clean_translation(item["translated_text"])
-        translated = _normal(translated)
-        # Silence/reaction balloons need no Thai letters, but must match exactly.
-        punctuation_only = bool(re.fullmatch(r"[.!?… ]+", source)) and source == translated
-        if (not source or not translated or
-                len(source) > MAX_SOURCE_LENGTH or
-                len(translated) > MAX_TRANSLATION_LENGTH or
-                (issue is not None and not punctuation_only) or
-                re.search(r"[\uFFFD\u25A1\u25AF]", source)):
-            raise AuthError("Vision response contains incomplete or untranslated dialogue")
-        if not punctuation_only and not re.search(r"[A-Za-z]{2}", source):
-            raise AuthError("Vision source has no legible English dialogue")
-        dialogues.append({"source_text": source, "translated_text": translated,
-                          "bbox": None, "confidence": None})
+    if not isinstance(entries, list):
+        raise AuthError("Vision response has invalid dialogue entries")
+    dialogues, failure = Dialogues(), None
+    for item in entries[:MAX_DIALOGUES]:
+        try:
+            dialogues.append(_row(item))
+        except AuthError as exc:
+            failure = exc
+    if failure and not dialogues:
+        raise failure
+    dialogues.skipped = len(entries) - len(dialogues)
     return dialogues
-
 
 async def translate_image(image: Image.Image, context: str = "") -> list[dict]:
     """Use an authenticated vision-capable SIWC model; never fallback to noisy OCR."""

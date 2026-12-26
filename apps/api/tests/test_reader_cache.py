@@ -109,6 +109,16 @@ def test_matching_profile_is_returned_with_translations(client, monkeypatch):
     assert response.json()["profile"] == original
 
 
+def test_response_reports_how_many_balloons_were_left_out(client, monkeypatch):
+    async def infer(*args, **kwargs):
+        return '{"dialogues":[{"source_text":"HELLO","translated_text":"สวัสดี"},{"source_text":"BYE","translated_text":"BYE"}]}'
+    monkeypatch.setenv("TRANSLATOR_PROVIDER", "chatgpt_oauth")
+    monkeypatch.setattr(reader_vision.auth, "infer", infer)
+    body = client.post("/api/v1/reader/translate", files=image()).json()
+    assert [row["source_text"] for row in body["regions"]] == ["HELLO"]
+    assert body["skipped"] == 1
+
+
 def test_profile_checks_do_not_spend_translation_admission_budget(profile_store, monkeypatch):
     from app import local_security
     security = local_security.LocalSecurity(profile_store)

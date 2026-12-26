@@ -180,6 +180,6 @@ async def reader_translate(file: UploadFile = File(...), context: str = Form("")
     if cache_profile() != fingerprint or auth.model_selection_version() != selection_version:
         raise HTTPException(status_code=409, detail="Reader settings changed during translation; scan again")
     return {"image_width": image.width, "image_height": image.height,
-            "regions": dialogue,
+            "regions": dialogue, "skipped": getattr(dialogue, "skipped", 0),
             "provider": provider_name(), "model": model,
             "reader_mode": "vision-first", "profile": fingerprint}

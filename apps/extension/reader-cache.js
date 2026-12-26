@@ -25,6 +25,8 @@ class ReaderCache {
             row.source_text.length > 700 || row.translated_text.length > 1000) throw new Error("Invalid cached dialogue");
         return {source_text: row.source_text, translated_text: row.translated_text, bbox: null, confidence: null};
       }),
+      // Balloons the gateway could not verify; the reader is told that some are missing.
+      ...(Number.isInteger(value.skipped) && value.skipped > 0 ? {skipped: value.skipped} : {}),
       reader_mode: "vision-first"
     };
   }

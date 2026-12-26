@@ -196,6 +196,9 @@ function renderImage(record) {
     record.card.append(element("div", "image-notice", record.model === "mock-demo" ? "[DEMO] ข้อความตัวอย่าง ไม่ใช่คำแปลจากภาพ"
       : record.model ? "โมเดลของคำแปลนี้: " + record.model : "คำแปลเดิม: ไม่ทราบโมเดลที่ใช้"));
   }
+  if (record.skipped && record.state === "success") {
+    record.card.append(element("div", "image-notice", "ข้าม " + record.skipped + " บอลลูนที่อ่านหรือแปลได้ไม่ครบ กด “เลือกพื้นที่แปลจากหน้าจอ” เพื่อลองเฉพาะจุดนั้น"));
+  }
   if (record.notice) record.card.append(element("div", "image-notice", record.notice));
   if (record.state === "success") {
     const locate = element("button", "locate-button", "ไปยังภาพ");
@@ -308,6 +311,7 @@ async function translateRecord(run, record) {
     record.regions = regions;
     record.model = typeof reply.data.model === "string" ? reply.data.model : null;
     record.state = regions.length ? "success" : "empty";
+    record.skipped = Number.isInteger(reply.data.skipped) && reply.data.skipped > 0 ? reply.data.skipped : 0;
     record.cacheKey = reply.data.cache_key;
     record.cacheEpoch = reply.data.cache_epoch;
     record.cacheHit = reply.data.cache_hit;

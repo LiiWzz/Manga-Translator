@@ -36,7 +36,8 @@ image/crop limits and explicit pipeline/glossary revisions. Token refresh alone
 does not invalidate dialogue. The glossary revision is currently `none`; no
 glossary editor or glossary application is implemented in this milestone.
 Maintainers must bump `READER_PIPELINE_VERSION` when changing other prompt-building,
-preprocessing or validation behavior, and incorporate the applied glossary identity
+preprocessing or validation behavior in a way that could make a stored result
+wrong (accepting more balloons does not, and keeps saved corrections), and incorporate the applied glossary identity
 when implementing that future milestone.
 
 Every scan revalidates visible successful/empty images; it may download images

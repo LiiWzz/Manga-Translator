@@ -328,6 +328,12 @@ function showSummary() {
 
 async function translateRecord(run, record) {
   if (!await verifySource(run) || !current(run)) return;
+  if (run.session && run.session !== continuous) { // Paused before this image was sent.
+    imagesByUrl.delete(record.url);
+    record.card.remove();
+    updateReaderUi();
+    return;
+  }
   // Count what is sent, not what is shown: a page that navigates meanwhile still spent quota.
   if (run.session) run.session.count++;
   submissions.push(Date.now());
@@ -495,21 +501,19 @@ async function scan(retryRecord = null, capture = null, automatic = null) {
 function stopContinuous(message) {
   if (continuous) clearInterval(continuous.timer);
   continuous = null;
-  continuousButton.setAttribute("aria-pressed", "false");
+  delete continuousButton.dataset.on;
   continuousButton.textContent = "อ่านต่อเนื่อง";
   if (message) show(message);
 }
 // Submits one new visible image at a time, so scrolling fast never builds a backlog.
 async function continueReading(session) {
-  if (session !== continuous || session.checking || activeRun || clearing || modelPicker?.saving ||
+  if (session !== continuous || !session.story || session.checking || activeRun || clearing || modelPicker?.saving ||
       capturePicker?.open || items.querySelector("textarea")) return;
   if (submissions.length >= CONTINUOUS_PER_MINUTE && Date.now() - submissions[0] < 60000) return;
   session.checking = true;
   try {
     const tab = await activeMangaTab();
     if (session !== continuous || tab.status === "loading") return;
-    session.tabId ??= tab.id;
-    session.story ??= ReaderGlossary.story(tab.url);
     if (tab.id !== session.tabId || ReaderGlossary.story(tab.url) !== session.story) {
       stopContinuous("หยุดอ่านต่อเนื่องเพราะเปลี่ยนแท็บหรือเปลี่ยนเรื่อง");
       return;
@@ -537,13 +541,22 @@ async function continueReading(session) {
     if (session === continuous) stopContinuous("หยุดอ่านต่อเนื่อง: " + (error.message || String(error)));
   } finally { session.checking = false; }
 }
-continuousButton.addEventListener("click", () => {
+continuousButton.addEventListener("click", async () => {
   if (continuous) { stopContinuous("หยุดอ่านต่อเนื่องแล้ว ภาพที่ส่งไปแล้วจะแปลจนเสร็จ"); return; }
   const session = continuous = {count: 0, failures: 0};
   session.timer = setInterval(() => continueReading(session), 1500);
-  continuousButton.setAttribute("aria-pressed", "true");
+  continuousButton.dataset.on = "true"; // The label says what a press does; no pressed state besides.
   continuousButton.textContent = "หยุดอ่านต่อเนื่อง (0/" + CONTINUOUS_IMAGES + ")";
   show("อ่านต่อเนื่อง: เลื่อนหน้ามังงะได้เลย ภาพใหม่ที่เห็นจะแปลทีละภาพ");
+  try {
+    // Bound to the page that was visible at the press, whatever delays the first image.
+    const tab = await activeMangaTab();
+    session.tabId = tab.id;
+    session.story = ReaderGlossary.story(tab.url);
+  } catch (error) {
+    if (session === continuous) stopContinuous(error.message);
+    return;
+  }
   return continueReading(session);
 });
 scanButton.addEventListener("click", () => scan());

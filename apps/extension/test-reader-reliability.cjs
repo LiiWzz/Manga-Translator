@@ -394,6 +394,12 @@ test("locate uses image identity after lazy-loaded DOM insertion", () => {
   assert.deepEqual(h.scrolled, ["original"]);
 });
 
+test("content discovery reports more visible images than one scan submits", () => {
+  const h = contentHarness();
+  h.images.push(...[2, 3, 4].map(n => h.image("extra" + n)));
+  assert.equal(h.send({type: "MANGA_READER_DISCOVER", pageUrl: h.location.href}).length, 4);
+});
+
 test("content discovery and locate reject a stale chapter URL", () => {
   const h = contentHarness(), pageUrl = h.location.href;
   h.location.href += "/next";
@@ -1570,7 +1576,7 @@ test("continuous reading is off by default and submits each new visible image on
   assert.equal(h.state.timers.size, 0);
   h.state.images = [picture(1), picture(2)];
   await h.elements.continuous.click();
-  assert.equal(h.elements.continuous.attributes["aria-pressed"], "true");
+  assert.match(h.elements.continuous.textContent, /หยุด/);
   assert.deepEqual(h.state.calls.map(c => c.url), [picture(1).url], "one image per step");
   await tick(h); await tick(h); await tick(h);
   assert.equal(h.state.calls.length, 2, "known images are not sent again");
@@ -1652,6 +1658,64 @@ test("continuous reading stops on account errors, repeated failures, missing per
   await reset.elements.continuous.click();
   await reset.reset();
   assert.equal(reset.state.timers.size, 0);
+});
+
+test("continuous reading belongs to the tab where it was pressed, even if it had to wait", async () => {
+  for (const wait of ["scan", "loading"]) {
+    const h = harness(), pending = deferred();
+    h.state.tab.url = "https://reader.example/one-piece/chapter-1";
+    let run;
+    if (wait === "scan") { h.state.translate = () => pending.promise; run = h.scan(); await settle(); }
+    else h.state.tab.status = "loading";
+    await h.elements.continuous.click();
+    h.state.translate = async () => reply();
+    const sent = h.state.calls.length;
+    await activate(h, 2, wait === "scan" ? "https://reader.example/one-piece/chapter-2" : "https://reader.example/naruto/chapter-1");
+    pending.resolve(reply());
+    await run;
+    await tick(h); await tick(h);
+    assert.equal(h.state.calls.length, sent, wait);
+    assert.equal(h.state.timers.size, 0, wait);
+  }
+});
+
+test("pausing while images are being looked up sends nothing", async () => {
+  const h = harness(), pending = deferred();
+  let lookups = 0;
+  h.state.discover = () => ++lookups === 1 ? h.state.images : pending.promise;
+  const run = h.elements.continuous.click();
+  await settle();
+  await h.elements.continuous.click();
+  pending.resolve(h.state.images);
+  await run;
+  assert.equal(h.state.calls.length, 0);
+  assert.equal(h.elements.items.children.length, 0);
+});
+
+test("clearing saved data here or in another panel ends continuous reading", async () => {
+  for (const clear of [h => h.elements["clear-cache"].click(),
+    h => h.chrome.storage.onChanged.emit({mangaReaderCacheV1: {oldValue: {epoch: "a"}, newValue: {epoch: "b"}}}, "local")]) {
+    const h = harness();
+    await h.elements.continuous.click();
+    await clear(h);
+    assert.equal(h.state.timers.size, 0);
+  }
+});
+
+test("continuous reading waits while a page loads or a crop is being chosen", async () => {
+  const h = harness();
+  await h.elements.continuous.click();
+  h.state.images = [picture(5)];
+  h.state.tab.status = "loading";
+  await tick(h);
+  assert.equal(h.state.calls.length, 1);
+  h.state.tab.status = "complete";
+  await h.elements.capture.click();
+  await tick(h);
+  assert.equal(h.state.calls.length, 1);
+  await h.elements["capture-cancel"].click();
+  await tick(h);
+  assert.equal(h.state.calls.length, 2);
 });
 
 test("continuous reading waits while a correction is being written", async () => {

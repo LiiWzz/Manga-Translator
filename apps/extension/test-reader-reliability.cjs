@@ -1276,3 +1276,105 @@ test("capture refuses restricted URLs, missing toolbar permission and oversized 
     assert.deepEqual(h.fetched, []);
   }
 });
+
+async function activate(h, id, url) {
+  h.state.tab = {id, windowId: 1, url};
+  await h.chrome.tabs.onActivated.emit({windowId: 1, tabId: id});
+  await settle();
+}
+const CHAPTER = "https://reader.example/chapter/1";
+
+test("returning to a tab restores its dialogue without another request", async () => {
+  const h = harness();
+  await h.scan();
+  await activate(h, 2, "https://reader.example/other");
+  assert.equal(h.text(), "", "another tab never shows this tab's dialogue");
+  h.state.translate = async () => reply("BYE", "ลาก่อน");
+  await h.scan();
+  assert.equal(h.state.calls[1].context, "", "the other tab starts its own context");
+  await activate(h, 1, CHAPTER);
+  assert.match(h.text(), /สวัสดี/);
+  assert.doesNotMatch(h.text(), /ลาก่อน/);
+  assert.equal(h.state.calls.length, 2);
+  h.state.images = [{index: 1, url: "https://reader.example/2.png"}];
+  await h.scan();
+  assert.match(h.state.calls[2].context, /HELLO => สวัสดี/, "context continues where it stopped");
+  await activate(h, 2, "https://reader.example/other");
+  assert.match(h.text(), /ลาก่อน/);
+});
+
+test("a translation interrupted by a tab change is retryable on return and late replies stay out", async () => {
+  const h = harness(), pending = deferred();
+  h.state.images.push({index: 1, url: "https://reader.example/2.png"});
+  h.state.translate = () => pending.promise;
+  const run = h.scan();
+  await settle();
+  await activate(h, 2, "https://reader.example/other");
+  await activate(h, 1, CHAPTER);
+  pending.resolve(reply("LATE", "มาช้า"));
+  await run;
+  assert.doesNotMatch(h.text(), /มาช้า/);
+  assert.match(h.text(), /หยุดไว้เพราะเปลี่ยนแท็บ/);
+  assert.equal(h.elements.scan.disabled, false);
+  assert.equal(h.state.calls.length, 1);
+  h.state.translate = async () => reply();
+  await h.retry();
+  assert.equal(h.state.calls.length, 2);
+  assert.match(h.text(), /สวัสดี/);
+});
+
+test("reload, navigation, closing and clear-data drop a tab that is in the background", async () => {
+  const drops = {
+    reload: h => h.chrome.tabs.onUpdated.emit(1, {status: "loading"}),
+    navigation: h => h.chrome.tabs.onUpdated.emit(1, {url: "https://reader.example/chapter/2"}),
+    close: h => h.chrome.tabs.onRemoved.emit(1),
+    clear: h => h.elements["clear-cache"].click(),
+    otherPanelClear: h => h.chrome.storage.onChanged.emit({mangaReaderCacheV1: {oldValue: {epoch: "a"}, newValue: {epoch: "b"}}}, "local")
+  };
+  for (const [name, drop] of Object.entries(drops)) {
+    const h = harness();
+    await h.scan();
+    await activate(h, 2, "https://reader.example/other");
+    await drop(h);
+    await activate(h, 1, CHAPTER);
+    assert.equal(h.text(), "", name);
+  }
+  const h = harness();
+  await h.scan();
+  await activate(h, 2, "https://reader.example/other");
+  await activate(h, 1, "https://reader.example/chapter/2"); // No update event was delivered.
+  assert.equal(h.text(), "");
+});
+
+test("an unsaved correction survives a tab change", async () => {
+  const h = harness();
+  await h.scan();
+  await descendants(h.elements.items).find(el => el.textContent === "แก้คำแปล").click();
+  h.elements.items.querySelector("textarea").value = "ร่างของฉัน";
+  await activate(h, 2, "https://reader.example/other");
+  await activate(h, 1, CHAPTER);
+  assert.equal(h.elements.items.querySelector("textarea").value, "ร่างของฉัน");
+});
+
+test("only the five latest background tabs are kept", async () => {
+  const h = harness();
+  for (let id = 1; id <= 7; id++) {
+    await activate(h, id, "https://reader.example/chapter/" + id);
+    await h.scan();
+  }
+  await activate(h, 1, CHAPTER);
+  assert.equal(h.text(), "");
+  await activate(h, 3, "https://reader.example/chapter/3");
+  assert.match(h.text(), /สวัสดี/);
+});
+
+test("worker keeps a paid result when the reader changes tabs during inference", async () => {
+  const h = workerHarness();
+  h.inference = async () => {
+    h.active = false;
+    return {ok: true, json: async () => ({regions: [{source_text: "HELLO", translated_text: "สวัสดี"}], profile: h.profile})};
+  };
+  assert.equal((await h.send()).ok, false, "nothing is shown for a tab that is not active");
+  h.active = true;
+  assert.equal((await h.send()).data.cache_hit, true);
+});

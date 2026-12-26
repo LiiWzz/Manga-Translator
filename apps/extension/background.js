@@ -123,7 +123,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     const data = await response.json();
     if (!reader) return data;
     if (data.profile !== fingerprint) throw Object.assign(new Error("Reader settings changed; scan again"), {settingsChanged: true});
-    await readerSource(message, sender);
     let saved = false, stored;
     if (epoch) {
       try {
@@ -133,6 +132,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
       catch { cacheWarning = "แปลแล้ว แต่บันทึกถาวรไม่สำเร็จ กรุณาตรวจพื้นที่จัดเก็บ"; }
     }
+    // Save first: the quota is already spent, and the key names the page and image
+    // that were checked. A reader who changed tabs meanwhile can reuse it on return.
+    await readerSource(message, sender);
     return {...(stored || ReaderCache.data(data)), profile: fingerprint, cache_key: saved ? cacheKey : null,
       cache_epoch: saved ? epoch : null,
       cache_hit: false, cache_warning: saved ? "" : cacheWarning || "แปลแล้ว แต่ไม่ได้บันทึกถาวร"};

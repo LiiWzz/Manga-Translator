@@ -14,6 +14,9 @@ const themeToggle = document.getElementById("theme");
 const smallerButton = document.getElementById("font-smaller");
 const largerButton = document.getElementById("font-larger");
 const imagesByUrl = new Map();
+// Reading sessions of tabs the reader switched away from, in this panel's memory only.
+const parked = new Map();
+const MAX_PARKED = 5;
 let generation = 0;
 let source = null;
 let activeRun = null;
@@ -103,6 +106,41 @@ function reset(message) {
   updateReaderUi();
   show(message);
 }
+// Leaving for another tab keeps the session; navigation, reload and closing drop it.
+function leave(message, tab = null) {
+  if (source && imagesByUrl.size && tab?.id !== source.id) {
+    const records = [...imagesByUrl.values()];
+    for (const record of records) {
+      delete record.dataUrl; // Never keep screenshots for a tab that is not being read.
+      if (record.state !== "queued" && record.state !== "loading") continue;
+      record.state = "error";
+      record.error = "หยุดไว้เพราะเปลี่ยนแท็บ กดลองใหม่เพื่อแปลต่อ";
+      record.action = record.permissionOrigin = null;
+    }
+    parked.delete(source.id);
+    parked.set(source.id, {source, records, scroll: items.parentElement?.scrollTop});
+    if (parked.size > MAX_PARKED) parked.delete(parked.keys().next().value);
+  }
+  reset(message);
+}
+async function resume(info) {
+  const saved = parked.get(info.tabId);
+  if (source || activeRun || saved?.source.windowId !== info.windowId) return;
+  const epoch = generation;
+  const tab = await chrome.tabs.get(info.tabId).catch(() => null);
+  if (source || activeRun || epoch !== generation || parked.get(info.tabId) !== saved || tab?.active === false) return;
+  parked.delete(info.tabId);
+  if (!sameSource(saved.source, tab)) return;
+  reset("กลับมาแท็บเดิมแล้ว อ่านต่อได้เลย");
+  source = tab;
+  for (const record of saved.records) {
+    imagesByUrl.set(record.url, record);
+    items.append(record.card);
+  }
+  updateRetryButtons();
+  updateReaderUi();
+  if (saved.scroll) items.parentElement.scrollTop = saved.scroll;
+}
 function current(run) { return activeRun === run && run.generation === generation; }
 async function verifySource(run) {
   if (!current(run)) return false;
@@ -110,12 +148,12 @@ async function verifySource(run) {
   try {
     tab = await activeMangaTab();
   } catch {
-    if (current(run)) reset("หน้าต้นทางไม่พร้อมใช้งาน กรุณาเปิดหน้ามังงะแล้วลองอีกครั้ง");
+    if (current(run)) leave("หน้าต้นทางไม่พร้อมใช้งาน กรุณาเปิดหน้ามังงะแล้วลองอีกครั้ง");
     return false;
   }
   if (!current(run)) return false;
   if (!sameSource(source, tab)) {
-    reset("เปลี่ยนแท็บหรือหน้าแล้ว กดแปลภาพที่เห็นเพื่อเริ่มบริบทใหม่");
+    leave("เปลี่ยนแท็บหรือหน้าแล้ว กดแปลภาพที่เห็นเพื่อเริ่มบริบทใหม่", tab);
     return false;
   }
   return true;
@@ -159,12 +197,12 @@ function renderDialogue(record, r, index) {
       errorMessage.hidden = true;
       try {
         const reply = await chrome.runtime.sendMessage({type: "MANGA_READER_SAVE_EDIT", key, index, text, epoch: record.cacheEpoch});
-        if (epoch !== generation || imagesByUrl.get(record.url) !== record || record.cacheKey !== key) return;
+        if (record.cacheKey !== key) return;
         if (!reply?.ok) throw new Error(reply?.error || "บันทึกคำแก้ไขไม่สำเร็จ กรุณาลองอีกครั้ง");
         translated.textContent = text;
         r.translated_text = text;
-        close();
-        show("บันทึกคำแก้ไขในเครื่องแล้ว");
+        close(); // Also when the reader changed tabs meanwhile: the record may come back.
+        if (epoch === generation) show("บันทึกคำแก้ไขในเครื่องแล้ว");
       } catch (error) {
         if (epoch === generation) fail(error.message || String(error));
       } finally { save.disabled = false; cancel.disabled = false; }
@@ -333,9 +371,9 @@ async function scan(retryRecord = null, capture = null) {
   try {
     const tab = await activeMangaTab();
     if (!current(run)) return;
-    if (capture && !sameSource(tab, capture.tab)) { reset("หน้าเปลี่ยนแล้ว กรุณาเลือกพื้นที่ใหม่"); return; }
+    if (capture && !sameSource(tab, capture.tab)) { leave("หน้าเปลี่ยนแล้ว กรุณาเลือกพื้นที่ใหม่", tab); return; }
     if (!sameSource(source, tab)) {
-      reset("เริ่มบริบทสำหรับหน้านี้");
+      leave("เริ่มบริบทสำหรับหน้านี้", tab);
       source = tab;
       updateReaderUi();
       run.generation = generation;
@@ -440,7 +478,7 @@ async function captureScreen() {
     const tab = await activeMangaTab();
     if (!current(run)) return;
     if (!sameSource(source, tab)) {
-      reset("เตรียมเลือกพื้นที่แปล");
+      leave("เตรียมเลือกพื้นที่แปล", tab);
       source = tab;
       updateReaderUi();
       run.generation = generation;
@@ -469,7 +507,7 @@ grantButton.addEventListener("click", () => {
     const tab = await activeMangaTab();
     if (request !== pendingPermission || request.generation !== generation) return;
     if (tab.id !== request.tabId || tab.url !== request.pageUrl) {
-      reset("เปลี่ยนแท็บหรือหน้าแล้ว กดแปลภาพที่เห็นอีกครั้ง");
+      leave("เปลี่ยนแท็บหรือหน้าแล้ว กดแปลภาพที่เห็นอีกครั้ง", tab);
       return;
     }
     if (!allowed) {
@@ -485,15 +523,18 @@ grantButton.addEventListener("click", () => {
 
 chrome.tabs.onActivated.addListener(info => {
   if (source && info.windowId === source.windowId && info.tabId !== source.id) {
-    reset("เปลี่ยนแท็บแล้ว กดแปลภาพที่เห็นเพื่อเริ่มบริบทใหม่");
+    leave("เปลี่ยนแท็บแล้ว กดแปลภาพที่เห็นเพื่อเริ่มบริบทใหม่", {id: info.tabId});
   }
+  return resume(info);
 });
 chrome.tabs.onUpdated.addListener((tabId, change) => {
+  if (change.status === "loading" || (change.url && change.url !== parked.get(tabId)?.source.url)) parked.delete(tabId);
   if (source?.id === tabId && (change.status === "loading" || (change.url && change.url !== source.url))) {
     reset("หน้าเปลี่ยนหรือโหลดใหม่แล้ว กดแปลภาพที่เห็นเพื่อเริ่มบริบทใหม่");
   }
 });
 chrome.tabs.onRemoved.addListener(tabId => {
+  parked.delete(tabId);
   if (source?.id === tabId) reset("ปิดแท็บต้นฉบับแล้ว กรุณาเปิดหน้ามังงะ");
 });
 document.getElementById("reset").addEventListener("click", () => reset("เริ่มใหม่แล้ว"));
@@ -501,6 +542,7 @@ clearButton.addEventListener("click", async () => {
   if (clearing || modelPicker?.saving) return;
   clearing = true;
   clearButton.disabled = true;
+  parked.clear();
   reset("กำลังลบคำแปลและคำแก้ไขที่บันทึกไว้…");
   try {
     const reply = await chrome.runtime.sendMessage({type: "MANGA_READER_CLEAR_CACHE"});
@@ -516,6 +558,7 @@ clearButton.addEventListener("click", async () => {
 chrome.storage.onChanged.addListener((changes, area) => {
   const change = changes.mangaReaderCacheV1;
   if (area === "local" && change?.oldValue?.epoch && change.oldValue.epoch !== change.newValue?.epoch) {
+    parked.clear();
     reset("ข้อมูลที่บันทึกไว้ถูกลบแล้ว กดแปลภาพที่เห็นเพื่อเริ่มใหม่");
   }
 });

@@ -456,6 +456,7 @@ function workerHarness({storage = {}} = {}) {
       return {ok: true, json: async () => ({regions: [{source_text: "HELLO", translated_text: "สวัสดี"}], profile: state.profile})};
     }
   });
+  state.chrome = context.chrome;
   vm.runInContext(fs.readFileSync("apps/extension/background.js", "utf8"), context);
   state.send = (message = state.message, sender = {id: "test-extension", url: "chrome-extension://test-extension/reader-panel.html"}) => new Promise(resolve => listener(message, sender, resolve));
   return state;
@@ -1432,6 +1433,74 @@ test("asking again while the first inference is running pays once", async () => 
   assert.equal((await h.send(other)).ok, true, "a failure is not remembered");
 });
 
+test("a request that just missed a finishing inference reuses its result", async () => {
+  const h = workerHarness(), pending = deferred();
+  h.inference = async () => { await pending.promise; return {ok: true, json: async () => ({profile: h.profile,
+    regions: [{source_text: "HELLO", translated_text: "สวัสดี"}]})}; };
+  const first = h.send();
+  await settle();
+  // Hold the second request between its cache lookup and its submission.
+  const realGet = h.chrome.tabs.get, gate = deferred();
+  let checks = 0;
+  h.chrome.tabs.get = async () => { if (++checks === 4) await gate.promise; return realGet(); };
+  const second = h.send();
+  await settle();
+  assert.equal(checks, 4);
+  pending.resolve();
+  await first;
+  gate.resolve();
+  assert.equal((await second).data.cache_hit, true);
+  assert.equal(h.fetched.filter(url => url.endsWith("/translate")).length, 1);
+});
+
+test("a request after clear-data does not join the inference from before it", async () => {
+  const h = workerHarness(), pending = deferred();
+  const answer = () => ({ok: true, json: async () => ({profile: h.profile, regions: [{source_text: "HELLO", translated_text: "สวัสดี"}]})});
+  h.inference = () => pending.promise;
+  const before = h.send();
+  await settle();
+  await h.send({type: "MANGA_READER_CLEAR_CACHE"});
+  h.inference = async () => answer();
+  assert.match((await h.send()).data.cache_key, /^[a-f0-9]{64}$/, "the new result is saved");
+  pending.resolve(answer());
+  assert.equal((await before).data.cache_key, null);
+});
+
+test("scan does not discard a correction that comes back with its session", async () => {
+  const h = harness();
+  await h.scan();
+  await descendants(h.elements.items).find(el => el.textContent === "แก้คำแปล").click();
+  h.elements.items.querySelector("textarea").value = "ร่าง";
+  await activate(h, 2, "https://reader.example/other");
+  h.state.tab = {id: 1, windowId: 1, url: CHAPTER}; // The tab event has not arrived yet.
+  await h.scan();
+  assert.equal(h.elements.items.querySelector("textarea").value, "ร่าง");
+  assert.equal(h.state.calls.length, 1);
+  assert.equal(h.elements.scan.disabled, false);
+});
+
+test("a session returns only to the visible tab of its own window, without screenshots", async () => {
+  const h = harness();
+  h.state.translate = async () => ({ok: false, error: "failed"});
+  await h.elements.capture.click();
+  await h.elements["capture-all"].click();
+  await h.elements["capture-confirm"].click();
+  await settle();
+  assert.equal(h.state.calls.length, 1);
+  await activate(h, 2, "https://reader.example/other");
+  h.state.tab = {id: 1, windowId: 1, url: CHAPTER, active: false};
+  await h.chrome.tabs.onActivated.emit({windowId: 1, tabId: 1});
+  assert.equal(h.text(), "", "the reader has already moved on");
+  h.state.tab.active = true;
+  await h.chrome.tabs.onActivated.emit({windowId: 2, tabId: 1});
+  assert.equal(h.text(), "", "another window");
+  await h.chrome.tabs.onActivated.emit({windowId: 1, tabId: 1});
+  assert.match(h.text(), /failed/);
+  await h.retry();
+  assert.equal(h.state.calls.length, 1, "the crop was not kept");
+  assert.equal(h.state.captures.length, 2);
+});
+
 test("only the five latest background tabs are kept", async () => {
   const h = harness();
   for (let id = 1; id <= 7; id++) {
@@ -1466,6 +1535,9 @@ test("chapters of one story share a glossary and different stories do not", () =
     ["a.example/reader.php?manga=naruto&ch=3", "a.example/reader.php?ch=4&manga=naruto"],
     ["a.example/reader.php?manga=bleach&ch=3"],
     ["a.example/title/84-one-piece/1000981-ch_1", "a.example/title/84-one-piece/1000982-ch_2"],
+    ["a.example/comic/1000981-chapter-1"], ["a.example/comic/2000333-chapter-9"],
+    ["a.example/read/chapter/12"], ["a.example/read/chapter/13"], ["a.example/en/chapter/123"], ["a.example/en/chapter/999"],
+    ["a.example/manga/12345"], ["a.example/manga/67890"], ["a.example/title/78", "a.example/title/78/chapter/2"],
     ["a.example/viewer/1000486"], ["a.example/viewer/1000487"], ["a.example/reader.php?ch=1"],
     ["a.example/title/77/chapter/1", "a.example/title/77/chapter/2"],
     ["a.example/chapter/0f8fad5b-d9cb-469f-a165-70867728950e", "a.example/chapter/0f8fad5b-d9cb-469f-a165-70867728950e/3"],
@@ -1529,9 +1601,13 @@ test("an open editor follows the page unless it holds unsaved terms", async () =
   await go("https://reader.example/naruto/chapter-1");
   assert.match(h.elements["glossary-story"].textContent, /one-piece$/);
   await h.elements["glossary-save"].click();
-  await go("https://reader.example/naruto/chapter-2");
+  assert.match(h.elements["glossary-status"].textContent, /one-piece แล้ว/, "says where the held terms went");
   assert.match(h.elements["glossary-story"].textContent, /naruto$/);
   assert.equal(h.elements["glossary-terms"].value, "");
+  assert.deepEqual(Object.keys(h.state.stored.mangaReaderGlossaryV1), ["reader.example/one-piece"]);
+  h.state.tab.url = "https://reader.example/bleach/chapter-1"; // Changed in another window: no event here.
+  await h.state.windowEvents.focus.emit();
+  assert.match(h.elements["glossary-story"].textContent, /bleach$/);
   await go("chrome://settings");
   assert.equal(h.elements["glossary-save"].disabled, true);
 });
@@ -1691,6 +1767,40 @@ test("pausing while images are being looked up sends nothing", async () => {
   await run;
   assert.equal(h.state.calls.length, 0);
   assert.equal(h.elements.items.children.length, 0);
+});
+
+test("pausing during a recheck keeps dialogue that was already read", async () => {
+  const h = harness(), pending = deferred();
+  await h.scan();
+  h.state.tab = {id: 9, windowId: 2, url: "https://mail.example/"}; // Another window; the session is set aside.
+  await h.scan();
+  h.state.tab = {id: 1, windowId: 1, url: CHAPTER};
+  let lookups = 0;
+  h.state.discover = () => ++lookups === 1 ? h.state.images : pending.promise;
+  const sent = h.state.calls.length, run = h.elements.continuous.click();
+  await settle();
+  await h.elements.continuous.click();
+  pending.resolve(h.state.images);
+  await run;
+  assert.equal(h.state.calls.length, sent);
+  assert.match(h.text(), /สวัสดี/);
+});
+
+test("continuous reading stops when the tab cannot be read or was paused during the permission check", async () => {
+  const h = harness();
+  await h.elements.continuous.click();
+  h.state.tab.url = "chrome://settings";
+  await tick(h);
+  assert.equal(h.state.timers.size, 0);
+  const paused = harness(), permission = deferred();
+  paused.state.permission = () => permission.promise;
+  const run = paused.elements.continuous.click();
+  await settle();
+  await paused.elements.continuous.click();
+  permission.resolve(false);
+  await run;
+  assert.equal(paused.elements.scan.disabled, false);
+  assert.doesNotMatch(paused.elements.status.textContent, /ต้องอนุญาต/, "a paused session asks for nothing");
 });
 
 test("clearing saved data here or in another panel ends continuous reading", async () => {

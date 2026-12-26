@@ -329,6 +329,7 @@ function showSummary() {
 async function translateRecord(run, record) {
   if (!await verifySource(run) || !current(run)) return;
   if (run.session && run.session !== continuous) { // Paused before this image was sent.
+    if (record.state !== "queued") return; // Already read earlier; keep its dialogue.
     imagesByUrl.delete(record.url);
     record.card.remove();
     updateReaderUi();
@@ -407,6 +408,7 @@ async function scan(retryRecord = null, capture = null, automatic = null) {
       run.generation = generation;
       activeRun = run;
       setScanDisabled(true);
+      if (items.querySelector("textarea")) { show("บันทึกหรือยกเลิกคำแก้ไขก่อนแปลภาพถัดไป"); return; }
       // An old retry must never be applied to another tab or chapter.
       if (retryRecord) return;
     }

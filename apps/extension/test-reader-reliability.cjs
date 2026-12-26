@@ -448,6 +448,7 @@ function workerHarness({storage = {}} = {}) {
       return {ok: true, json: async () => ({regions: [{source_text: "HELLO", translated_text: "สวัสดี"}], profile: state.profile})};
     }
   });
+  state.chrome = context.chrome;
   vm.runInContext(fs.readFileSync("apps/extension/background.js", "utf8"), context);
   state.send = (message = state.message, sender = {id: "test-extension", url: "chrome-extension://test-extension/reader-panel.html"}) => new Promise(resolve => listener(message, sender, resolve));
   return state;
@@ -1422,6 +1423,74 @@ test("asking again while the first inference is running pays once", async () => 
   assert.equal((await h.send(other)).ok, false);
   h.inference = null;
   assert.equal((await h.send(other)).ok, true, "a failure is not remembered");
+});
+
+test("a request that just missed a finishing inference reuses its result", async () => {
+  const h = workerHarness(), pending = deferred();
+  h.inference = async () => { await pending.promise; return {ok: true, json: async () => ({profile: h.profile,
+    regions: [{source_text: "HELLO", translated_text: "สวัสดี"}]})}; };
+  const first = h.send();
+  await settle();
+  // Hold the second request between its cache lookup and its submission.
+  const realGet = h.chrome.tabs.get, gate = deferred();
+  let checks = 0;
+  h.chrome.tabs.get = async () => { if (++checks === 4) await gate.promise; return realGet(); };
+  const second = h.send();
+  await settle();
+  assert.equal(checks, 4);
+  pending.resolve();
+  await first;
+  gate.resolve();
+  assert.equal((await second).data.cache_hit, true);
+  assert.equal(h.fetched.filter(url => url.endsWith("/translate")).length, 1);
+});
+
+test("a request after clear-data does not join the inference from before it", async () => {
+  const h = workerHarness(), pending = deferred();
+  const answer = () => ({ok: true, json: async () => ({profile: h.profile, regions: [{source_text: "HELLO", translated_text: "สวัสดี"}]})});
+  h.inference = () => pending.promise;
+  const before = h.send();
+  await settle();
+  await h.send({type: "MANGA_READER_CLEAR_CACHE"});
+  h.inference = async () => answer();
+  assert.match((await h.send()).data.cache_key, /^[a-f0-9]{64}$/, "the new result is saved");
+  pending.resolve(answer());
+  assert.equal((await before).data.cache_key, null);
+});
+
+test("scan does not discard a correction that comes back with its session", async () => {
+  const h = harness();
+  await h.scan();
+  await descendants(h.elements.items).find(el => el.textContent === "แก้คำแปล").click();
+  h.elements.items.querySelector("textarea").value = "ร่าง";
+  await activate(h, 2, "https://reader.example/other");
+  h.state.tab = {id: 1, windowId: 1, url: CHAPTER}; // The tab event has not arrived yet.
+  await h.scan();
+  assert.equal(h.elements.items.querySelector("textarea").value, "ร่าง");
+  assert.equal(h.state.calls.length, 1);
+  assert.equal(h.elements.scan.disabled, false);
+});
+
+test("a session returns only to the visible tab of its own window, without screenshots", async () => {
+  const h = harness();
+  h.state.translate = async () => ({ok: false, error: "failed"});
+  await h.elements.capture.click();
+  await h.elements["capture-all"].click();
+  await h.elements["capture-confirm"].click();
+  await settle();
+  assert.equal(h.state.calls.length, 1);
+  await activate(h, 2, "https://reader.example/other");
+  h.state.tab = {id: 1, windowId: 1, url: CHAPTER, active: false};
+  await h.chrome.tabs.onActivated.emit({windowId: 1, tabId: 1});
+  assert.equal(h.text(), "", "the reader has already moved on");
+  h.state.tab.active = true;
+  await h.chrome.tabs.onActivated.emit({windowId: 2, tabId: 1});
+  assert.equal(h.text(), "", "another window");
+  await h.chrome.tabs.onActivated.emit({windowId: 1, tabId: 1});
+  assert.match(h.text(), /failed/);
+  await h.retry();
+  assert.equal(h.state.calls.length, 1, "the crop was not kept");
+  assert.equal(h.state.captures.length, 2);
 });
 
 test("only the five latest background tabs are kept", async () => {

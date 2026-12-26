@@ -19,6 +19,27 @@ directly; saving keeps dialogue visible and never starts inference by itself.
 4. The worker revalidates image bytes, translation settings and context, restoring matching saved results without inference. On a miss, the backend sends the image to the selected vision-capable model and validates complete source/Thai dialogue pairs. Tall strips use overlapping crops in one request. Responses have no verified coordinates (`bbox` and `confidence` are `null`). Each image has queued/loading/success/empty/error state; **ลองใหม่** retries a failed image only. **แก้คำแปล → บันทึก** persists corrections locally, and **ไปยังภาพ** locates the image by URL despite lazy-loaded DOM insertion.
 5. Scroll and click **แปลภาพที่เห็น** again. Successful/empty visible images are revalidated for persistent reuse; failed images require explicit retry. **เริ่มใหม่** clears the panel/context, stops the queue and ignores late replies while retaining saved results. **ลบคำแปลที่บันทึกไว้** deletes all durable Reader results/corrections while preserving pairing. Navigation or reload clears only the page session; changing tabs sets it aside and returning restores it. See [cache lifecycle and limits](READER_CACHE.md).
 
+## Continuous reading
+
+**อ่านต่อเนื่อง** is roadmap milestone 5. It is off when the panel opens and is never
+remembered. While on, the panel looks every 1.5 seconds for eligible images that
+are visible and new, and submits the first one through the same path as a click.
+
+- One image at a time, and only what is visible at that moment: scrolling fast
+  skips images instead of queueing them. Images already in the panel are not sent.
+- It leaves two of the gateway's twelve requests per minute for explicit clicks.
+- It stops after 20 images, after three failures in a row, on an account, quota
+  or settings error, when site permission is missing, and on reset or clear-data.
+- It continues on the next page of the same story in the same tab, judged by
+  [the glossary's story rule](READER_GLOSSARY.md#which-pages-belong-to-a-story), with a
+  new context. It stops when the tab or story changes.
+- It waits while a correction is open, a crop is being chosen or a model saved.
+- Pausing lets an image that was already submitted finish and shows it.
+- Large banners count as images, as they do for a click, and can use quota.
+
+There is no usage or latency measurement yet, and no translation ahead of what
+is visible.
+
 ## Safety / limitations
 
 - No OpenAI tokens in extension storage; local pairing capability still required.
@@ -27,7 +48,7 @@ directly; saving keeps dialogue visible and never starts inference by itself.
 - Results and saved corrections persist locally for at most seven days, subject to 4 MiB/200-entry bounds. They do not train AI. URL changes start a new page context. Same-URL SPA chapter transitions cannot be identified generically; press **เริ่มใหม่** in that case. Reuse still requires image access and the paired local gateway; it is not offline reading.
 - Reset/navigation stops new queued submissions and discards obsolete results; an inference already submitted may still complete and consume usage. This milestone does not cancel provider-side work.
 - Retry context includes successful earlier images from this page, bounded to 1500 characters, and excludes later images. A correction is included when building context for subsequent requests.
-- Three visible images are processed per click to keep latency and local gateway budgets bounded, not the whole chapter. Lazy-loaded pages require scrolling.
+- Three visible images are processed per click, new ones first, to keep latency and local gateway budgets bounded, not the whole chapter. Lazy-loaded pages require scrolling.
 - Vision accuracy and reading order require human review. Avoiding duplicate dialogue across crop overlaps relies on the prompt; image fetch still uses configured host permissions.
 - The original MVP had no crop-selection UI. The [site compatibility flow](SITE_COMPATIBILITY.md) now adds a confirmed screenshot crop; selection at original-image resolution remains future work.
 - The user reported completing the Chrome Side Panel check on 2026-10-28; see the acceptance record below. PR review and merge approval remain separate.

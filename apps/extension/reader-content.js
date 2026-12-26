@@ -17,7 +17,8 @@
       results.push({index,url:img.currentSrc||img.src});
     }
    });
-   sendResponse(results.slice(0,3));
+   // The panel submits at most three; the rest lets it reach a fourth visible image.
+   sendResponse(results.slice(0,12));
    return false;
   }
   if(message.type==="MANGA_READER_LOCATE"){

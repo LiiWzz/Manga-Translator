@@ -4,6 +4,7 @@ const items = document.getElementById("items");
 const scanButton = document.getElementById("scan");
 const captureButton = document.getElementById("capture");
 const grantButton = document.getElementById("grant");
+const continuousButton = document.getElementById("continuous");
 const clearButton = document.getElementById("clear-cache");
 const emptyState = document.getElementById("empty-state");
 const readingCount = document.getElementById("reading-count");
@@ -25,6 +26,10 @@ let clearing = false;
 let appearanceTouched = false;
 let modelPicker = null;
 let capturePicker = null;
+let continuous = null; // Continuous reading: off until asked for, never restored.
+const submissions = [];
+const CONTINUOUS_IMAGES = 20;
+const CONTINUOUS_PER_MINUTE = 10; // The gateway allows 12; leave room for explicit requests.
 const appearance = {theme: "light", fontSize: 19, showSource: false};
 
 function applyAppearance() {
@@ -323,6 +328,8 @@ function showSummary() {
 
 async function translateRecord(run, record) {
   if (!await verifySource(run) || !current(run)) return;
+  submissions.push(Date.now());
+  if (submissions.length > CONTINUOUS_PER_MINUTE) submissions.shift();
   record.state = "loading";
   record.error = "";
   renderImage(record);
@@ -353,6 +360,7 @@ async function translateRecord(run, record) {
       } catch { /* Invalid source URLs cannot request new origins. */ }
     }
     if (reply?.stopQueue) run.stopReason = record.error;
+    if (run.settingsChanged || run.stopReason) stopContinuous();
   } else {
     if (/^[a-f0-9]{64}$/.test(reply.data.profile)) run.profile = reply.data.profile;
     record.regions = regions;
@@ -368,7 +376,11 @@ async function translateRecord(run, record) {
   renderImage(record);
 }
 
-async function scan(retryRecord = null, capture = null) {
+async function discover(tab) {
+  await chrome.scripting.executeScript({target: {tabId: tab.id}, files: ["reader-content.js"]});
+  return chrome.tabs.sendMessage(tab.id, {type: "MANGA_READER_DISCOVER", pageUrl: tab.url});
+}
+async function scan(retryRecord = null, capture = null, onlyUrl = null) {
   if (activeRun || clearing || modelPicker?.saving || capturePicker?.open) return;
   if (capture && (capture.generation !== generation || !sameSource(source, capture.tab))) return;
   if (items.querySelector("textarea")) { show("บันทึกหรือยกเลิกคำแก้ไขก่อนแปลภาพถัดไป"); return; }
@@ -421,15 +433,16 @@ async function scan(retryRecord = null, capture = null) {
       if (imagesByUrl.get(retryRecord.url) !== retryRecord || retryRecord.state !== "error") return;
       queue = [retryRecord];
     } else {
-      await chrome.scripting.executeScript({target: {tabId: tab.id}, files: ["reader-content.js"]});
-      if (!await verifySource(run) || !current(run)) return;
-      const images = await chrome.tabs.sendMessage(tab.id, {type: "MANGA_READER_DISCOVER", pageUrl: tab.url});
+      const images = await discover(tab);
       if (!await verifySource(run) || !current(run)) return;
       if (!Array.isArray(images) || !images.length) {
         throw new Error("ไม่พบรูปที่อ่านได้ ลองเลื่อนให้รูปโหลด หรือกดเลือกพื้นที่แปลจากหน้าจอ");
       }
       queue = [];
-      for (const image of images.slice(0, 3)) {
+      // New images first, or a screen with four would never get past the first three.
+      const picked = onlyUrl ? images.filter(image => image.url === onlyUrl)
+        : [...images.filter(image => !imagesByUrl.has(image.url)), ...images.filter(image => imagesByUrl.has(image.url))].slice(0, 3);
+      for (const image of images.filter(image => picked.includes(image))) {
         const existing = imagesByUrl.get(image.url);
         if (existing) {
           if (existing.state !== "error" && !queue.includes(existing)) {
@@ -477,6 +490,59 @@ async function scan(retryRecord = null, capture = null) {
   }
 }
 
+function stopContinuous(message) {
+  if (continuous) clearInterval(continuous.timer);
+  continuous = null;
+  continuousButton.setAttribute("aria-pressed", "false");
+  continuousButton.textContent = "อ่านต่อเนื่อง";
+  if (message) show(message);
+}
+// Submits one new visible image at a time, so scrolling fast never builds a backlog.
+async function continueReading(session) {
+  if (session !== continuous || session.checking || activeRun || clearing || modelPicker?.saving ||
+      capturePicker?.open || items.querySelector("textarea")) return;
+  if (submissions.length >= CONTINUOUS_PER_MINUTE && Date.now() - submissions[0] < 60000) return;
+  session.checking = true;
+  try {
+    const tab = await activeMangaTab();
+    if (session !== continuous || tab.status === "loading") return;
+    session.tabId ??= tab.id;
+    session.story ??= ReaderGlossary.story(tab.url);
+    if (tab.id !== session.tabId || ReaderGlossary.story(tab.url) !== session.story) {
+      stopContinuous("หยุดอ่านต่อเนื่องเพราะเปลี่ยนแท็บหรือเปลี่ยนเรื่อง");
+      return;
+    }
+    if (!await chrome.permissions.contains({origins: [new URL(tab.url).origin + "/*"]})) {
+      if (session !== continuous) return;
+      stopContinuous();
+      await scan(); // Shows the site-permission request; nothing is submitted without it.
+      return;
+    }
+    const images = await discover(tab);
+    if (session !== continuous || activeRun || !Array.isArray(images)) return;
+    const next = images.find(image => !sameSource(source, tab) || !imagesByUrl.has(image.url));
+    if (!next) return;
+    await scan(null, null, next.url);
+    const record = imagesByUrl.get(next.url);
+    if (session !== continuous || !record) return;
+    session.count++;
+    session.failures = record.state === "error" ? session.failures + 1 : 0;
+    continuousButton.textContent = "หยุดอ่านต่อเนื่อง (" + session.count + "/" + CONTINUOUS_IMAGES + ")";
+    if (session.failures >= 3) stopContinuous("หยุดอ่านต่อเนื่องเพราะแปลไม่สำเร็จ 3 ภาพติดกัน");
+    else if (session.count >= CONTINUOUS_IMAGES) stopContinuous("อ่านต่อเนื่องครบ " + CONTINUOUS_IMAGES + " ภาพแล้ว กดอีกครั้งเพื่ออ่านต่อ");
+  } catch (error) {
+    if (session === continuous) stopContinuous("หยุดอ่านต่อเนื่อง: " + (error.message || String(error)));
+  } finally { session.checking = false; }
+}
+continuousButton.addEventListener("click", () => {
+  if (continuous) { stopContinuous("หยุดอ่านต่อเนื่องแล้ว ภาพที่ส่งไปแล้วจะแปลจนเสร็จ"); return; }
+  const session = continuous = {count: 0, failures: 0};
+  session.timer = setInterval(() => continueReading(session), 1500);
+  continuousButton.setAttribute("aria-pressed", "true");
+  continuousButton.textContent = "หยุดอ่านต่อเนื่อง (0/" + CONTINUOUS_IMAGES + ")";
+  show("อ่านต่อเนื่อง: เลื่อนหน้ามังงะได้เลย ภาพใหม่ที่เห็นจะแปลทีละภาพ");
+  return continueReading(session);
+});
 scanButton.addEventListener("click", () => scan());
 async function captureScreen() {
   if (activeRun || clearing || modelPicker?.saving || capturePicker.open) return;
@@ -548,6 +614,7 @@ chrome.tabs.onRemoved.addListener(tabId => {
   if (source?.id === tabId) reset("ปิดแท็บต้นฉบับแล้ว กรุณาเปิดหน้ามังงะ");
 });
 document.getElementById("reset").addEventListener("click", () => {
+  stopContinuous();
   reset("เริ่มใหม่แล้ว");
   // The visible tab's session may be set aside, for example after using another window.
   activeMangaTab().then(tab => parked.delete(tab.id)).catch(() => {});
@@ -560,6 +627,7 @@ clearButton.addEventListener("click", async () => {
   clearing = true;
   clearButton.disabled = true;
   parked.clear();
+  stopContinuous();
   reset("กำลังลบคำแปลและคำแก้ไขที่บันทึกไว้…");
   try {
     const reply = await chrome.runtime.sendMessage({type: "MANGA_READER_CLEAR_CACHE"});
@@ -576,6 +644,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
   const change = changes.mangaReaderCacheV1;
   if (area === "local" && change?.oldValue?.epoch && change.oldValue.epoch !== change.newValue?.epoch) {
     parked.clear();
+    stopContinuous();
     reset("ข้อมูลที่บันทึกไว้ถูกลบแล้ว กดแปลภาพที่เห็นเพื่อเริ่มใหม่");
   }
 });

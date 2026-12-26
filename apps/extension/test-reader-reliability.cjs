@@ -52,13 +52,13 @@ function harness({savedAppearance, modelAccess = false} = {}) {
   const elements = Object.fromEntries(["status", "items", "scan", "grant", "reset", "settings", "clear-cache",
     "empty-state", "reading-count", "source-label", "reader-menu", "show-source", "theme", "font-smaller", "font-larger",
     "model-picker", "model-summary", "model-current", "model-count", "model-select", "model-reload", "model-status", "model-settings",
-    "capture", "capture-preview", "capture-surface", "capture-image", "capture-selection", "capture-size", "capture-confirm", "capture-cancel", "capture-all",
+    "capture", "capture-preview", "capture-surface", "capture-image", "capture-selection", "capture-size", "capture-confirm", "capture-cancel", "capture-all", "continuous",
     "glossary", "glossary-summary", "glossary-story", "glossary-terms", "glossary-save", "glossary-status"].map(id => [id, new Element()]));
   elements["capture-image"].naturalWidth = 1600;
   elements["capture-image"].naturalHeight = 1000;
   const root = new Element("html");
   const state = {
-    savedAppearance, stored: {},
+    savedAppearance, stored: {}, now: 0, timers: new Set(),
     credentials: modelAccess ? {mangaCapability: "generated-reader", mangaSettingsCapability: "generated-manager"} : {},
     model: "vision-a", modelVersion: "a".repeat(64), modelCalls: [], windowEvents: {},
     catalog: [{slug: "vision-a", display_name: "Vision A"}, {slug: "vision-b", display_name: "Vision B"}],
@@ -116,7 +116,8 @@ function harness({savedAppearance, modelAccess = false} = {}) {
   };
   vm.runInNewContext(["connection-errors.js", "reader-models.js", "reader-capture.js", "reader-glossary.js", "reader-panel.js"]
     .map(file => fs.readFileSync("apps/extension/" + file, "utf8")).join("\n"), {
-    chrome, URL, crypto, AbortSignal, structuredClone, fetch, window: {addEventListener(name, handler) { (state.windowEvents[name] ||= event()).addListener(handler); }},
+    chrome, URL, crypto, AbortSignal, structuredClone, fetch,
+    Date: {now: () => state.now}, setInterval: fn => { state.timers.add(fn); return fn; }, clearInterval: fn => state.timers.delete(fn), window: {addEventListener(name, handler) { (state.windowEvents[name] ||= event()).addListener(handler); }},
     document: {documentElement: root, getElementById: id => elements[id], createElement: tag => {
       const element = new Element(tag);
       if (tag === "canvas") {
@@ -1559,4 +1560,115 @@ test("worker does not spend quota when an older gateway would ignore the glossar
   assert.match(result.error, /อัปเดต/);
   assert.equal(h.fetched.some(url => url.endsWith("/translate")), false);
   assert.equal((await h.send()).ok, true, "reading without a glossary still works");
+});
+
+const picture = n => ({index: n, url: "https://reader.example/" + n + ".png"});
+async function tick(h) { await Promise.all([...h.state.timers].map(fn => fn())); await settle(); }
+
+test("continuous reading is off by default and submits each new visible image once, in order", async () => {
+  const h = harness();
+  assert.equal(h.state.timers.size, 0);
+  h.state.images = [picture(1), picture(2)];
+  await h.elements.continuous.click();
+  assert.equal(h.elements.continuous.attributes["aria-pressed"], "true");
+  assert.deepEqual(h.state.calls.map(c => c.url), [picture(1).url], "one image per step");
+  await tick(h); await tick(h); await tick(h);
+  assert.equal(h.state.calls.length, 2, "known images are not sent again");
+  h.state.images = [picture(2), picture(3)];
+  await tick(h);
+  assert.equal(h.state.calls[2].url, picture(3).url);
+  assert.match(h.state.calls[2].context, /HELLO/);
+  await h.elements.continuous.click();
+  h.state.images = [picture(4)];
+  await tick(h);
+  assert.equal(h.state.timers.size, 0);
+  assert.equal(h.state.calls.length, 3, "nothing is submitted after a pause");
+});
+
+test("pausing lets the submitted image finish and scrolling during it builds no backlog", async () => {
+  const h = harness(), pending = deferred();
+  h.state.images = [picture(1)];
+  h.state.translate = () => pending.promise;
+  const run = h.elements.continuous.click();
+  await settle();
+  for (let n = 2; n < 6; n++) { h.state.images = [picture(n)]; await tick(h); }
+  assert.equal(h.state.calls.length, 1);
+  await h.elements.continuous.click();
+  pending.resolve(reply());
+  await run;
+  assert.match(h.text(), /สวัสดี/);
+  assert.equal(h.state.calls.length, 1);
+});
+
+test("continuous reading stays below the gateway rate and stops after twenty images", async () => {
+  const h = harness();
+  h.state.images = [picture(1)];
+  await h.elements.continuous.click();
+  for (let n = 2; n <= 12; n++) { h.state.images = [picture(n)]; await tick(h); }
+  assert.equal(h.state.calls.length, 10);
+  h.state.now = 60000;
+  for (let n = 11; n <= 40; n++) { h.state.images = [picture(n)]; await tick(h); h.state.now += 6000; }
+  assert.equal(h.state.calls.length, 20);
+  assert.equal(h.state.timers.size, 0);
+  assert.match(h.elements.status.textContent, /ครบ 20 ภาพ/);
+});
+
+test("continuous reading follows the story to its next chapter and stops elsewhere", async () => {
+  const h = harness();
+  h.state.tab.url = "https://reader.example/one-piece/chapter-1";
+  await h.elements.continuous.click();
+  h.state.tab.url = "https://reader.example/one-piece/chapter-2";
+  await tick(h);
+  assert.equal(h.state.calls.length, 2);
+  assert.equal(h.state.calls[1].context, "", "a new page starts its own context");
+  h.state.tab.url = "https://reader.example/naruto/chapter-1";
+  await tick(h);
+  assert.equal(h.state.calls.length, 2);
+  assert.equal(h.state.timers.size, 0);
+});
+
+test("continuous reading stops on account errors, repeated failures, missing permission and reset", async () => {
+  const account = harness();
+  account.state.translate = async () => ({ok: false, error: "quota", stopQueue: true});
+  await account.elements.continuous.click();
+  assert.equal(account.state.timers.size, 0);
+  assert.match(account.elements.status.textContent, /quota/);
+
+  const failing = harness();
+  failing.state.translate = async () => ({ok: false, error: "Image HTTP 503"});
+  await failing.elements.continuous.click();
+  for (let n = 2; n < 9; n++) { failing.state.images = [picture(n)]; await tick(failing); }
+  assert.equal(failing.state.calls.length, 3);
+  assert.equal(failing.state.timers.size, 0);
+
+  const denied = harness();
+  denied.state.permission = async () => false;
+  await denied.elements.continuous.click();
+  assert.equal(denied.state.timers.size, 0);
+  assert.equal(denied.elements.grant.hidden, false);
+  assert.equal(denied.state.calls.length, 0);
+
+  const reset = harness();
+  await reset.elements.continuous.click();
+  await reset.reset();
+  assert.equal(reset.state.timers.size, 0);
+});
+
+test("continuous reading waits while a correction is being written", async () => {
+  const h = harness();
+  await h.elements.continuous.click();
+  await descendants(h.elements.items).find(el => el.textContent === "แก้คำแปล").click();
+  h.state.images = [picture(5)];
+  await tick(h);
+  assert.equal(h.state.calls.length, 1);
+  assert.equal(h.elements.items.querySelector("textarea") !== null, true);
+});
+
+test("a fourth visible image is reached by a second scan", async () => {
+  const h = harness();
+  h.state.images = [1, 2, 3, 4].map(picture);
+  await h.scan();
+  assert.equal(h.state.calls.length, 3);
+  await h.scan();
+  assert.ok(h.state.calls.some(call => call.url === picture(4).url));
 });

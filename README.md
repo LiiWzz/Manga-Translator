@@ -19,6 +19,7 @@ A Chrome extension with a local companion that translates manga into a Thai read
 | --- | --- |
 | Read beside the page | Thai-first Chrome Side Panel, optional English, adjustable text size and light/dark appearance. Original image pixels stay untouched. |
 | Translate on demand | Process up to three eligible, visible images per click. Tall strips use bounded overlapping crops to retain detail. |
+| Read on without clicking | Optional **อ่านต่อเนื่อง** translates new images one at a time as you scroll to them, for up to 20 images. Off until you press it. |
 | Read across site layouts | Approve image/CDN access one origin at a time, or capture the visible page and confirm a selected area for canvas, background images and embedded readers. |
 | Keep translations and corrections | Save dialogue and your edits in the Chrome profile. Matching results are reused after image, settings and context checks. |
 | Keep names consistent | Write the Thai form of names and terms once per story; later chapters use it on sites whose addresses name the story. See [glossary](docs/READER_GLOSSARY.md). |
@@ -105,8 +106,9 @@ Open Settings through the extension again if its browser session expires. Direct
 
 1. Click **แปลภาพที่เห็น**. If prompted, choose **อนุญาตเว็บไซต์** and grant Chrome access to that specific site. Reader attempts up to three loaded, visible images in sequence.
 2. Read the Thai dialogue, optionally show English, or use **ไปยังภาพ** to locate its source. Scroll and click translate again for later images.
-3. Use **แก้คำแปล → บันทึก** to save a correction. Reopening the panel and scanning the same inputs can restore saved dialogue and edits without another inference request.
-4. Use **แปลครั้งถัดไป** to change the model for the next explicit scan/retry. Existing results retain their source model; changing selection alone never starts translation.
+3. Or press **อ่านต่อเนื่อง** and scroll. It uses quota for each new image you scroll to, so pause it when you stop reading. See [its limits](docs/READER_V04.md#continuous-reading).
+4. Use **แก้คำแปล → บันทึก** to save a correction. Reopening the panel and scanning the same inputs can restore saved dialogue and edits without another inference request.
+5. Use **แปลครั้งถัดไป** to change the model for the next explicit scan/retry. Existing results retain their source model; changing selection alone never starts translation.
 
 For images hosted on another CDN, the failed image offers **อนุญาตรูปจาก …**. Review that domain in Chrome's permission prompt and grant it to retry that image. No all-sites access is requested.
 

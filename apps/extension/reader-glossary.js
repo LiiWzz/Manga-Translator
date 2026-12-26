@@ -22,9 +22,10 @@ class ReaderGlossary {
     const named = [...url.searchParams].filter(([name, value]) => value &&
       /^(manga|title|series|comic|story|webtoon)(_?(id|no|slug))?$/i.test(name)).map(row => row.join("="));
     // An address that names no story: one glossary per page is safer than mixing stories.
-    const unnamed = !named.length && segments.length && (!kept.length || (kept.length === 1 &&
-      /^(viewer|view|read|reader|chapters?|episodes?|index)(\.\w+)?$/i.test(kept[0])));
-    if (unnamed && segments.length > 2 && /^\d{1,3}$/.test(segments.at(-1))) segments.pop(); // Page number.
+    const generic = part => /^(viewer|view|read|reader|chapters?|episodes?|index|manga|comics?|series|title|gallery|g|[a-z]{2}(-[a-z]{2})?)(\.\w+)?$/i.test(part);
+    const unnamed = !named.length && segments.length && kept.every(generic);
+    // A number after another number or an id is a page of the same chapter.
+    if (unnamed && segments.length > 2 && /^\d{1,3}$/.test(segments.at(-1)) && !generic(segments.at(-2))) segments.pop();
     const parts = unnamed ? [segments.join("/") + url.search] : [...kept, ...named];
     return [url.host, ...parts].join("/").toLowerCase().slice(0, 300);
   }
@@ -81,6 +82,7 @@ class ReaderGlossary {
     const pageChanged = () => { if (this.details.open) return this.load(); };
     chrome.tabs.onActivated.addListener(pageChanged);
     chrome.tabs.onUpdated.addListener((_tabId, change) => { if (change.url) return pageChanged(); });
+    window.addEventListener("focus", pageChanged); // Another window may have been used.
     this.details.addEventListener("toggle", () => {
       if (!this.details.open) return;
       onOpen();
@@ -120,9 +122,11 @@ class ReaderGlossary {
       const text = this.input.value;
       await ReaderGlossary.save(this.story, terms);
       this.saved = text;
-      this.status.textContent = "บันทึก " + terms.length + " คำแล้ว ใช้ตั้งแต่การแปลครั้งถัดไป ภาพที่เคยแปลจะถูกแปลใหม่เมื่อกดแปลอีกครั้ง";
+      const story = this.story;
+      await this.load(); // Text held for an earlier story is saved now; show the visible one.
+      this.status.textContent = "บันทึก " + terms.length + " คำให้ " + story + " แล้ว ใช้ตั้งแต่การแปลครั้งถัดไป ภาพที่เคยแปลจะถูกแปลใหม่เมื่อกดแปลอีกครั้ง";
     } catch (error) { this.status.textContent = error.message; }
-    finally { this.button.disabled = false; }
+    finally { this.button.disabled = !this.story; }
   }
 }
 if (typeof module !== "undefined") module.exports = {ReaderGlossary};

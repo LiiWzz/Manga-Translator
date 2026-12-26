@@ -1356,6 +1356,69 @@ test("an unsaved correction survives a tab change", async () => {
   assert.equal(h.elements.items.querySelector("textarea").value, "ร่างของฉัน");
 });
 
+test("leaving during a recheck keeps the dialogue that was already shown", async () => {
+  const h = harness(), pending = deferred();
+  await h.scan();
+  h.state.translate = () => pending.promise;
+  const run = h.scan();
+  await settle();
+  await activate(h, 2, "https://reader.example/other");
+  await activate(h, 1, CHAPTER);
+  assert.match(h.text(), /สวัสดี/);
+  assert.doesNotMatch(h.text(), /แปลไม่สำเร็จ|กำลังแปล/);
+  pending.resolve(reply());
+  await run;
+});
+
+test("a session set aside by another window continues on scan and on focus, and reset forgets it", async () => {
+  const setAside = async () => {
+    const h = harness();
+    await h.scan();
+    h.state.tab = {id: 9, windowId: 2, url: "https://mail.example/"}; // No tab event is sent.
+    await h.scan();
+    h.state.tab = {id: 1, windowId: 1, url: CHAPTER};
+    h.state.images = [{index: 1, url: "https://reader.example/2.png"}];
+    return h;
+  };
+  const scanned = await setAside();
+  await scanned.scan();
+  assert.match(scanned.state.calls.at(-1).context, /HELLO => สวัสดี/);
+  assert.equal(scanned.elements.items.children.length, 2);
+  const cleared = await setAside();
+  await cleared.reset();
+  await settle();
+  await activate(cleared, 2, "https://reader.example/other");
+  await activate(cleared, 1, CHAPTER);
+  assert.equal(cleared.text(), "", "a session the reader reset must not come back");
+  const h = harness(), pending = deferred();
+  h.state.translate = () => pending.promise;
+  const run = h.scan();
+  await settle();
+  h.state.tab = {id: 9, windowId: 2, url: "https://mail.example/"};
+  pending.resolve(reply());
+  await run;
+  assert.equal(h.text(), "");
+  h.state.tab = {id: 1, windowId: 1, url: CHAPTER};
+  await h.state.windowEvents.focus.emit();
+  await settle();
+  assert.match(h.text(), /หยุดไว้เพราะเปลี่ยนแท็บ/);
+});
+
+test("asking again while the first inference is running pays once", async () => {
+  const h = workerHarness(), pending = deferred();
+  h.inference = () => pending.promise;
+  const first = h.send(), second = h.send();
+  await settle();
+  pending.resolve({ok: true, json: async () => ({regions: [{source_text: "HELLO", translated_text: "สวัสดี"}], profile: h.profile})});
+  assert.equal((await first).ok && (await second).ok, true);
+  assert.equal(h.fetched.filter(url => url.endsWith("/translate")).length, 1);
+  h.inference = async () => { throw new TypeError("offline"); };
+  const other = {...h.message, context: "other"};
+  assert.equal((await h.send(other)).ok, false);
+  h.inference = null;
+  assert.equal((await h.send(other)).ok, true, "a failure is not remembered");
+});
+
 test("only the five latest background tabs are kept", async () => {
   const h = harness();
   for (let id = 1; id <= 7; id++) {

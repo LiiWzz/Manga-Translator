@@ -113,9 +113,11 @@ function leave(message, tab = null) {
     for (const record of records) {
       delete record.dataUrl; // Never keep screenshots for a tab that is not being read.
       if (record.state !== "queued" && record.state !== "loading") continue;
-      record.state = "error";
+      // Dialogue that was only being rechecked is still what the reader was reading.
+      record.state = record.regions.length ? "success" : "error";
       record.error = "หยุดไว้เพราะเปลี่ยนแท็บ กดลองใหม่เพื่อแปลต่อ";
       record.action = record.permissionOrigin = null;
+      renderImage(record);
     }
     parked.delete(source.id);
     parked.set(source.id, {source, records, scroll: items.parentElement?.scrollTop});
@@ -129,10 +131,16 @@ async function resume(info) {
   const epoch = generation;
   const tab = await chrome.tabs.get(info.tabId).catch(() => null);
   if (source || activeRun || epoch !== generation || parked.get(info.tabId) !== saved || tab?.active === false) return;
-  parked.delete(info.tabId);
-  if (!sameSource(saved.source, tab)) return;
+  if (!sameSource(saved.source, tab)) { parked.delete(info.tabId); return; }
   reset("กลับมาแท็บเดิมแล้ว อ่านต่อได้เลย");
+  openSession(tab);
+}
+// Starts reading a tab, with the session it had if that was set aside.
+function openSession(tab) {
+  const saved = parked.get(tab.id);
+  parked.delete(tab.id);
   source = tab;
+  if (!sameSource(saved?.source, tab)) { updateReaderUi(); return; }
   for (const record of saved.records) {
     imagesByUrl.set(record.url, record);
     items.append(record.card);
@@ -374,8 +382,7 @@ async function scan(retryRecord = null, capture = null) {
     if (capture && !sameSource(tab, capture.tab)) { leave("หน้าเปลี่ยนแล้ว กรุณาเลือกพื้นที่ใหม่", tab); return; }
     if (!sameSource(source, tab)) {
       leave("เริ่มบริบทสำหรับหน้านี้", tab);
-      source = tab;
-      updateReaderUi();
+      openSession(tab);
       run.generation = generation;
       activeRun = run;
       setScanDisabled(true);
@@ -479,8 +486,7 @@ async function captureScreen() {
     if (!current(run)) return;
     if (!sameSource(source, tab)) {
       leave("เตรียมเลือกพื้นที่แปล", tab);
-      source = tab;
-      updateReaderUi();
+      openSession(tab);
       run.generation = generation;
       activeRun = run;
       setScanDisabled(true);
@@ -537,7 +543,14 @@ chrome.tabs.onRemoved.addListener(tabId => {
   parked.delete(tabId);
   if (source?.id === tabId) reset("ปิดแท็บต้นฉบับแล้ว กรุณาเปิดหน้ามังงะ");
 });
-document.getElementById("reset").addEventListener("click", () => reset("เริ่มใหม่แล้ว"));
+document.getElementById("reset").addEventListener("click", () => {
+  reset("เริ่มใหม่แล้ว");
+  // The visible tab's session may be set aside, for example after using another window.
+  activeMangaTab().then(tab => parked.delete(tab.id)).catch(() => {});
+});
+// Coming back from another window sends no tab event.
+window.addEventListener("focus", () => activeMangaTab()
+  .then(tab => resume({tabId: tab.id, windowId: tab.windowId})).catch(() => {}));
 clearButton.addEventListener("click", async () => {
   if (clearing || modelPicker?.saving) return;
   clearing = true;

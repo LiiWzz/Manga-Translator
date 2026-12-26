@@ -13,6 +13,12 @@ async function digest(value) {
   return [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))]
     .map(byte => byte.toString(16).padStart(2, "0")).join("");
 }
+// Running reader inferences by result key: asking again meanwhile must not pay twice.
+const inflight = new Map();
+function once(key, start) {
+  if (!inflight.has(key)) inflight.set(key, start().finally(() => inflight.delete(key)));
+  return inflight.get(key);
+}
 function readerPage(sender) {
   return sender.id === chrome.runtime.id &&
     sender.url === "chrome-extension://" + chrome.runtime.id + "/reader-panel.html";
@@ -111,33 +117,38 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (reader) form.append("profile", fingerprint);
     // Fetching the image can outlive navigation. Do not submit old chapter context.
     if (reader) await readerSource(message, sender);
-    let response;
-    try {
-      response = await fetch(reader ? "http://127.0.0.1:8000/api/v1/reader/translate" : API + (mangaDebug ? "?debug=true" : ""), {method: "POST", body: form, headers: {Authorization: "Bearer " + mangaCapability}});
-    } catch {
-      throw new Error("OCR API is offline at http://127.0.0.1:8000");
-    }
-    if (!response.ok) {
-      throw await connectionFailure(response);
-    }
-    const data = await response.json();
-    if (!reader) return data;
-    if (data.profile !== fingerprint) throw Object.assign(new Error("Reader settings changed; scan again"), {settingsChanged: true});
-    let saved = false, stored;
-    if (epoch) {
+    const translate = async () => {
+      let response;
       try {
-        saved = await readerCache.put(cacheKey, data, epoch);
-        if (saved) stored = await readerCache.get(cacheKey, epoch);
-        saved = Boolean(stored);
+        response = await fetch(reader ? "http://127.0.0.1:8000/api/v1/reader/translate" : API + (mangaDebug ? "?debug=true" : ""), {method: "POST", body: form, headers: {Authorization: "Bearer " + mangaCapability}});
+      } catch {
+        throw new Error("OCR API is offline at http://127.0.0.1:8000");
       }
-      catch { cacheWarning = "แปลแล้ว แต่บันทึกถาวรไม่สำเร็จ กรุณาตรวจพื้นที่จัดเก็บ"; }
-    }
-    // Save first: the quota is already spent, and the key names the page and image
-    // that were checked. A reader who changed tabs meanwhile can reuse it on return.
+      if (!response.ok) {
+        throw await connectionFailure(response);
+      }
+      const data = await response.json();
+      if (!reader) return data;
+      if (data.profile !== fingerprint) throw Object.assign(new Error("Reader settings changed; scan again"), {settingsChanged: true});
+      let saved = false, stored;
+      if (epoch) {
+        try {
+          saved = await readerCache.put(cacheKey, data, epoch);
+          if (saved) stored = await readerCache.get(cacheKey, epoch);
+          saved = Boolean(stored);
+        }
+        catch { cacheWarning = "แปลแล้ว แต่บันทึกถาวรไม่สำเร็จ กรุณาตรวจพื้นที่จัดเก็บ"; }
+      }
+      return {...(stored || ReaderCache.data(data)), profile: fingerprint, cache_key: saved ? cacheKey : null,
+        cache_epoch: saved ? epoch : null,
+        cache_hit: false, cache_warning: saved ? "" : cacheWarning || "แปลแล้ว แต่ไม่ได้บันทึกถาวร"};
+    };
+    if (!reader) return translate();
+    // The result is saved before this check: the quota is already spent, and the key names
+    // the page and image that were checked. A reader who changed tabs can reuse it on return.
+    const result = await once(epoch + cacheKey, translate);
     await readerSource(message, sender);
-    return {...(stored || ReaderCache.data(data)), profile: fingerprint, cache_key: saved ? cacheKey : null,
-      cache_epoch: saved ? epoch : null,
-      cache_hit: false, cache_warning: saved ? "" : cacheWarning || "แปลแล้ว แต่ไม่ได้บันทึกถาวร"};
+    return result;
   })().then(data => sendResponse({ok: true, data}), error => sendResponse({ok: false, error: String(error),
     settingsChanged: Boolean(error.settingsChanged), stopQueue: Boolean(error.stopQueue),
     errorCode: error.code, action: error.action, permissionOrigin: error.permissionOrigin}));
